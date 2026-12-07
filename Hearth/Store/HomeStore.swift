@@ -54,6 +54,7 @@ final class HomeStore {
     var tpPassword: String
     var sbToken: String
     var sbSecret: String
+    var goveeKey: String
 
     @ObservationIgnored private var started = false
     @ObservationIgnored private var toastTask: Task<Void, Never>?
@@ -66,6 +67,7 @@ final class HomeStore {
         tpPassword = Keychain.get("tplink.password")
         sbToken = Keychain.get("switchbot.token")
         sbSecret = Keychain.get("switchbot.secret")
+        goveeKey = Keychain.get("govee.key")
         if let jpg = try? Data(contentsOf: Persistence.wallpaperFile) {
             wallpaperImage = UIImage(data: jpg)
         }
@@ -78,6 +80,13 @@ final class HomeStore {
         let s = sbSecret.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty || s.isEmpty ? nil : SwitchBotAPI(token: t, secret: s)
     }
+
+    var govee: GoveeAPI? {
+        let k = goveeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return k.isEmpty ? nil : GoveeAPI(key: k)
+    }
+
+    var accounts: Accounts { Accounts(switchBot: switchBot, govee: govee) }
 
     func device(_ id: UUID) -> Device? { data.devices.first { $0.id == id } }
     func room(_ id: UUID?) -> Room? { data.rooms.first { $0.id == id } }
@@ -136,7 +145,7 @@ final class HomeStore {
         case .lock:
             guard let on = s.isOn else { return "—" }
             return on ? "Locked" : "Unlocked"
-        case .light:
+        case .light, .backlight:
             guard let on = s.isOn else { return "—" }
             if on, let b = s.brightness { return "\(b)%" }
             return on ? "On" : "Off"
@@ -185,7 +194,7 @@ final class HomeStore {
     }
 
     func refresh(_ devices: [Device], cloud: Bool = true) async {
-        let results = await DeviceIO.fetchAll(devices, switchBot: cloud ? switchBot : nil, includeTVs: true)
+        let results = await DeviceIO.fetchAll(devices, accounts: cloud ? accounts : Accounts())
         for (id, new) in results { merge(id, new) }
     }
 
@@ -225,10 +234,10 @@ final class HomeStore {
         s.pending = true
         withAnimation(.snappy) { states[d.id] = s }
         Haptics.tap()
-        let sb = switchBot
+        let acc = accounts
         Task {
             do {
-                try await DeviceIO.setPower(d, on: on, switchBot: sb)
+                try await DeviceIO.setPower(d, on: on, accounts: acc)
                 states[d.id]?.pending = false
                 states[d.id]?.reachable = true
             } catch {
@@ -240,15 +249,32 @@ final class HomeStore {
 
     func setBrightness(_ d: Device, _ value: Int) {
         let old = state(d)
-        states[d.id]?.brightness = value
-        states[d.id]?.isOn = true
-        let sb = switchBot
+        var s = old
+        s.brightness = value
+        s.isOn = true
+        states[d.id] = s
+        let acc = accounts
         Task {
             do {
-                try await DeviceIO.setBrightness(d, value, switchBot: sb)
+                try await DeviceIO.setBrightness(d, value, accounts: acc)
             } catch {
                 states[d.id] = old
                 showError("Couldn't dim \(d.name)", error)
+            }
+        }
+    }
+
+    func setColor(_ d: Device, rgb: Int) {
+        Haptics.tap()
+        var s = state(d)
+        s.isOn = true
+        states[d.id] = s
+        let acc = accounts
+        Task {
+            do {
+                try await DeviceIO.setColor(d, rgb: rgb, accounts: acc)
+            } catch {
+                showError("Couldn't change \(d.name)'s color", error)
             }
         }
     }
@@ -294,7 +320,7 @@ final class HomeStore {
 
     func allOff() {
         Haptics.success()
-        for d in data.devices where [.light, .plug, .wallSwitch, .fan, .tv].contains(d.kind) && isOn(d) {
+        for d in data.devices where [.light, .backlight, .plug, .wallSwitch, .fan, .tv].contains(d.kind) && isOn(d) {
             setPower(d, false)
         }
         showToast("All off", symbol: "moon.fill")
@@ -441,6 +467,26 @@ final class HomeStore {
         Keychain.set(sbSecret, for: "switchbot.secret")
         showToast("SwitchBot connected", symbol: "checkmark.circle.fill")
         Task { await refreshAll(cloud: true) }
+    }
+
+    func saveGovee(key: String) {
+        goveeKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        Keychain.set(goveeKey, for: "govee.key")
+        showToast("Govee connected", symbol: "checkmark.circle.fill")
+        Task { await refreshAll(cloud: true) }
+    }
+
+    func goveeDiscoveries() async throws -> [Discovered] {
+        guard let gv = govee else { throw GoveeError.notConfigured }
+        return try await gv.devices().map { d in
+            Discovered(
+                id: "govee|\(d.device)",
+                name: d.name,
+                subtitle: "Govee \(d.sku)",
+                kind: GoveeAPI.kind(sku: d.sku, name: d.name),
+                source: .govee(sku: d.sku, device: d.device)
+            )
+        }
     }
 
     func switchBotDiscoveries() async throws -> [Discovered] {

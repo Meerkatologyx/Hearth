@@ -125,6 +125,9 @@ struct AddDevicesSheet: View {
     @State private var bleFound: [Discovered] = []
     @State private var bleScanning = false
     @State private var bleError: String?
+    @State private var goveeFound: [Discovered] = []
+    @State private var goveeError: String?
+    @State private var loadingGovee = false
 
     var body: some View {
         NavigationStack {
@@ -204,6 +207,38 @@ struct AddDevicesSheet: View {
                 }
 
                 Section {
+                    if store.govee == nil {
+                        Label("Add your Govee API key in Settings to import lights, or add one by IP below.", systemImage: "key.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else if loadingGovee {
+                        HStack {
+                            ProgressView()
+                            Text("Asking Govee…").foregroundStyle(.secondary)
+                        }
+                    } else if let goveeError {
+                        Text(goveeError)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    } else if goveeFound.isEmpty {
+                        Text("No Govee devices on this account.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(goveeFound) { item in
+                        FoundRow(item: item)
+                    }
+                } header: {
+                    HStack {
+                        Text("Govee")
+                        Spacer()
+                        if store.govee != nil {
+                            Button("Refresh") { Task { await loadGovee() } }
+                                .font(.caption.weight(.semibold))
+                        }
+                    }
+                }
+
+                Section {
                     HStack {
                         Label(bleScanning ? "Looking for Bots…" : "SwitchBot Bots nearby", systemImage: "dot.radiowaves.left.and.right")
                             .symbolEffect(.variableColor.iterative, isActive: bleScanning)
@@ -243,7 +278,7 @@ struct AddDevicesSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    let addable = (scanner.found + switchBotFound + bleFound).filter { item in
+                    let addable = (scanner.found + switchBotFound + bleFound + goveeFound).filter { item in
                         guard let source = item.source else { return false }
                         return !store.contains(source)
                     }
@@ -262,7 +297,8 @@ struct AddDevicesSheet: View {
             .task {
                 async let wifi: Void = scanner.scan()
                 async let cloud: Void = loadSwitchBot()
-                _ = await (wifi, cloud)
+                async let govee: Void = loadGovee()
+                _ = await (wifi, cloud, govee)
             }
         }
     }
@@ -290,6 +326,18 @@ struct AddDevicesSheet: View {
         } catch {
             bleError = error.localizedDescription
         }
+    }
+
+    private func loadGovee() async {
+        guard store.govee != nil else { return }
+        loadingGovee = true
+        goveeError = nil
+        do {
+            goveeFound = try await store.goveeDiscoveries()
+        } catch {
+            goveeError = error.localizedDescription
+        }
+        loadingGovee = false
     }
 
     private func loadSwitchBot() async {
@@ -349,6 +397,7 @@ private struct ManualAddSheet: View {
         case fireTV = "Fire TV"
         case kasa = "Kasa (older)"
         case tplink = "Tapo / newer Kasa"
+        case goveeLAN = "Govee (LAN Control)"
         var id: String { rawValue }
     }
 
@@ -396,6 +445,9 @@ private struct ManualAddSheet: View {
         switch kind {
         case .fireTV:
             store.add(Discovered(id: "adb|\(host)", name: "Fire TV", subtitle: host, kind: .tv, source: .fireTV(ip: host)))
+            dismiss()
+        case .goveeLAN:
+            store.add(Discovered(id: "goveelan|\(host)", name: "TV Backlight", subtitle: host, kind: .backlight, source: .goveeLAN(ip: host)))
             dismiss()
         case .kasa, .tplink:
             do {

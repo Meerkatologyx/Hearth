@@ -111,7 +111,7 @@ private struct HomeHeader: View {
     private var summary: String {
         let devices = store.data.devices
         if devices.isEmpty { return "Welcome home." }
-        let lightsOn = devices.filter { $0.kind == .light && store.isOn($0) }.count
+        let lightsOn = devices.filter { ($0.kind == .light || $0.kind == .backlight) && store.isOn($0) }.count
         let powerOn = devices.filter { [.plug, .wallSwitch, .fan].contains($0.kind) && store.isOn($0) }.count
         var parts: [String] = []
         if lightsOn > 0 { parts.append(lightsOn == 1 ? "1 light on" : "\(lightsOn) lights on") }

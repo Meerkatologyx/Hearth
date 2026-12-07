@@ -23,8 +23,8 @@ extension Color {
     }
 }
 
-func makeGlass(tint: Color?, interactive: Bool) -> Glass {
-    var glass = Glass.regular
+func makeGlass(tint: Color?, interactive: Bool, clear: Bool = false) -> Glass {
+    var glass = clear ? Glass.clear : Glass.regular
     if let tint { glass = glass.tint(tint) }
     if interactive { glass = glass.interactive() }
     return glass
@@ -32,8 +32,8 @@ func makeGlass(tint: Color?, interactive: Bool) -> Glass {
 
 extension View {
     /// Rounded-rect Liquid Glass.
-    func glassCard(_ radius: CGFloat = 26, tint: Color? = nil, interactive: Bool = false) -> some View {
-        glassEffect(makeGlass(tint: tint, interactive: interactive), in: .rect(cornerRadius: radius))
+    func glassCard(_ radius: CGFloat = 26, tint: Color? = nil, interactive: Bool = false, clear: Bool = false) -> some View {
+        glassEffect(makeGlass(tint: tint, interactive: interactive, clear: clear), in: .rect(cornerRadius: radius))
     }
 
     func glassCapsule(tint: Color? = nil, interactive: Bool = false) -> some View {

@@ -114,7 +114,9 @@ private struct DeviceDetailContent: View {
     @ViewBuilder
     private func controls(state: DeviceState, on: Bool) -> some View {
         switch device.kind {
-        case .light where state.brightness != nil:
+        case .light where state.brightness != nil || DeviceIO.supportsColor(device),
+             .backlight where state.brightness != nil || DeviceIO.supportsColor(device):
+            VStack(spacing: 22) {
             HStack(alignment: .bottom, spacing: 26) {
                 GlassLevelSlider(value: $level, tint: device.kind.tint, symbol: "sun.max.fill") { v in
                     store.setBrightness(device, Int(v.rounded()))
@@ -132,6 +134,10 @@ private struct DeviceDetailContent: View {
                     }
                     PowerButton(on: on, tint: device.kind.tint, size: 64) { store.setPower(device, !on) }
                 }
+            }
+            if DeviceIO.supportsColor(device) {
+                ColorSwatches { rgb in store.setColor(device, rgb: rgb) }
+            }
             }
         case .sensor:
             HStack(spacing: 14) {
@@ -284,6 +290,48 @@ private struct DeviceDetailContent: View {
 }
 
 // MARK: - Building blocks
+
+/// A row of glass color dots for RGB lights like the Govee backlight.
+struct ColorSwatches: View {
+    var onPick: (Int) -> Void
+    @State private var picked: Int?
+
+    private static let colors: [Int] = [
+        0xFFFFFF, 0xFFB347, 0xFF3B30, 0xFF2D95, 0xAF52DE, 0x5856D6, 0x007AFF, 0x34C7FF, 0x30D158, 0xFFD60A,
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Color")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.7))
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 5), spacing: 12) {
+                ForEach(Self.colors, id: \.self) { rgb in
+                    Button {
+                        picked = rgb
+                        onPick(rgb)
+                    } label: {
+                        Circle()
+                            .fill(Color(rgb: rgb).gradient)
+                            .frame(width: 44, height: 44)
+                            .overlay(Circle().strokeBorder(.white.opacity(picked == rgb ? 0.95 : 0.25), lineWidth: picked == rgb ? 3 : 1))
+                            .shadow(color: Color(rgb: rgb).opacity(0.5), radius: picked == rgb ? 10 : 4)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(16)
+        .glassCard(26)
+    }
+}
+
+extension Color {
+    init(rgb: Int) {
+        self.init(red: Double((rgb >> 16) & 0xFF) / 255, green: Double((rgb >> 8) & 0xFF) / 255, blue: Double(rgb & 0xFF) / 255)
+    }
+}
 
 struct SettingRow<Trailing: View>: View {
     let symbol: String

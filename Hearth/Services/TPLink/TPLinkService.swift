@@ -74,12 +74,19 @@ actor TPLinkService {
         }
     }
 
+    /// Hosts that are real bulbs (they need the lighting-service commands, not relay commands).
+    private var bulbs: Set<String> = []
+
     func info(host: String, proto: TPProtocol) async throws -> TPInfo {
         switch proto {
         case .legacy:
-            return try TPParse.iot(await KasaLegacy.request(host, TPParse.sysinfoQuery))
+            let info = try TPParse.iot(await KasaLegacy.request(host, TPParse.sysinfoQuery))
+            if info.kind == .light { bulbs.insert(host) }
+            return info
         case .klapIOT:
-            return try TPParse.iot(await session(host).iot(TPParse.sysinfoQuery))
+            let info = try TPParse.iot(await session(host).iot(TPParse.sysinfoQuery))
+            if info.kind == .light { bulbs.insert(host) }
+            return info
         case .klapSmart:
             let s = session(host)
             var info = TPParse.smart(try await s.smart("get_device_info"))
@@ -91,7 +98,8 @@ actor TPLinkService {
         }
     }
 
-    func setPower(host: String, proto: TPProtocol, childId: String?, on: Bool, isLight: Bool) async throws {
+    func setPower(host: String, proto: TPProtocol, childId: String?, on: Bool, isLight _: Bool) async throws {
+        let isLight = bulbs.contains(host)
         switch proto {
         case .legacy:
             _ = try await KasaLegacy.request(host, TPParse.iotPower(on: on, childId: childId, isLight: isLight))
@@ -108,7 +116,8 @@ actor TPLinkService {
         }
     }
 
-    func setBrightness(host: String, proto: TPProtocol, brightness: Int, isLight: Bool) async throws {
+    func setBrightness(host: String, proto: TPProtocol, brightness: Int, isLight _: Bool) async throws {
+        let isLight = bulbs.contains(host)
         let b = min(100, max(1, brightness))
         switch proto {
         case .legacy:

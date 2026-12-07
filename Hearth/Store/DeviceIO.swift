@@ -1,8 +1,14 @@
 import Foundation
 
+/// Cloud logins needed for some devices. Empty fields mean "skip those devices".
+struct Accounts: Sendable {
+    var switchBot: SwitchBotAPI?
+    var govee: GoveeAPI?
+}
+
 /// Talks to devices. Everything here is nonisolated so refreshes run in parallel off the main actor.
 enum DeviceIO {
-    static func fetchAll(_ devices: [Device], switchBot: SwitchBotAPI?, includeTVs: Bool) async -> [(UUID, DeviceState)] {
+    static func fetchAll(_ devices: [Device], accounts: Accounts) async -> [(UUID, DeviceState)] {
         var tpGroups: [String: [Device]] = [:]
         var others: [Device] = []
         for d in devices {
@@ -10,11 +16,13 @@ enum DeviceIO {
             case .tplink(let ip, let proto, _):
                 tpGroups["\(ip)|\(proto.rawValue)", default: []].append(d)
             case .switchbot(_, _, let infrared):
-                if switchBot != nil && !infrared { others.append(d) }
+                if accounts.switchBot != nil && !infrared { others.append(d) }
+            case .govee:
+                if accounts.govee != nil { others.append(d) }
             case .fireTV:
-                if includeTVs { others.append(d) }
-            case .switchbotBLE:
-                break // Bots don't report state without a hub; we track it locally.
+                others.append(d)
+            case .switchbotBLE, .goveeLAN:
+                break // No state reporting; tracked locally.
             }
         }
         let groups = Array(tpGroups.values)
@@ -23,7 +31,7 @@ enum DeviceIO {
                 group.addTask { await fetchTPLink(list) }
             }
             for d in others {
-                group.addTask { await fetchOne(d, switchBot: switchBot) }
+                group.addTask { await fetchOne(d, accounts: accounts) }
             }
             var all: [(UUID, DeviceState)] = []
             for await r in group { all += r }
@@ -50,12 +58,19 @@ enum DeviceIO {
         }
     }
 
-    private static func fetchOne(_ d: Device, switchBot: SwitchBotAPI?) async -> [(UUID, DeviceState)] {
+    private static func fetchOne(_ d: Device, accounts: Accounts) async -> [(UUID, DeviceState)] {
         switch d.source {
         case .switchbot(let id, _, _):
-            guard let sb = switchBot else { return [] }
+            guard let sb = accounts.switchBot else { return [] }
             do {
                 return [(d.id, SwitchBotAPI.state(from: try await sb.status(id)))]
+            } catch {
+                return [(d.id, DeviceState(reachable: false))]
+            }
+        case .govee(let sku, let device):
+            guard let gv = accounts.govee else { return [] }
+            do {
+                return [(d.id, try await gv.state(sku: sku, device: device))]
             } catch {
                 return [(d.id, DeviceState(reachable: false))]
             }
@@ -70,7 +85,7 @@ enum DeviceIO {
             } catch {
                 return [(d.id, DeviceState(reachable: false))]
             }
-        case .tplink, .switchbotBLE:
+        case .tplink, .switchbotBLE, .goveeLAN:
             return []
         }
     }
@@ -85,18 +100,23 @@ enum DeviceIO {
         return pkg.contains(".") ? pkg : nil
     }
 
-    static func setPower(_ d: Device, on: Bool, switchBot: SwitchBotAPI?) async throws {
+    static func setPower(_ d: Device, on: Bool, accounts: Accounts) async throws {
         switch d.source {
         case .tplink(let ip, let proto, let childId):
             try await TPLinkService.shared.setPower(host: ip, proto: proto, childId: childId, on: on, isLight: d.kind == .light)
         case .switchbot(let id, _, _):
-            guard let sb = switchBot else { throw SwitchBotError.notConfigured }
+            guard let sb = accounts.switchBot else { throw SwitchBotError.notConfigured }
             let command: String
             switch d.kind {
             case .lock: command = on ? "lock" : "unlock"
             default: command = on ? "turnOn" : "turnOff"
             }
             try await sb.command(id, command)
+        case .govee(let sku, let device):
+            guard let gv = accounts.govee else { throw GoveeError.notConfigured }
+            try await gv.setPower(sku: sku, device: device, on: on)
+        case .goveeLAN(let ip):
+            try await GoveeLAN.setPower(ip, on: on)
         case .fireTV(let ip):
             let client = await FireTVHub.shared.client(ip)
             _ = try await client.shell("input keyevent \(on ? FireKey.wakeUp.rawValue : FireKey.sleep.rawValue)", timeout: 8)
@@ -105,15 +125,43 @@ enum DeviceIO {
         }
     }
 
-    static func setBrightness(_ d: Device, _ value: Int, switchBot: SwitchBotAPI?) async throws {
+    static func setBrightness(_ d: Device, _ value: Int, accounts: Accounts) async throws {
         switch d.source {
         case .tplink(let ip, let proto, _):
             try await TPLinkService.shared.setBrightness(host: ip, proto: proto, brightness: value, isLight: d.kind == .light)
         case .switchbot(let id, _, _):
-            guard let sb = switchBot else { throw SwitchBotError.notConfigured }
+            guard let sb = accounts.switchBot else { throw SwitchBotError.notConfigured }
             try await sb.command(id, "setBrightness", parameter: min(100, max(1, value)))
+        case .govee(let sku, let device):
+            guard let gv = accounts.govee else { throw GoveeError.notConfigured }
+            try await gv.setBrightness(sku: sku, device: device, value)
+        case .goveeLAN(let ip):
+            try await GoveeLAN.setBrightness(ip, value)
         case .fireTV, .switchbotBLE:
             break
+        }
+    }
+
+    static func setColor(_ d: Device, rgb: Int, accounts: Accounts) async throws {
+        switch d.source {
+        case .govee(let sku, let device):
+            guard let gv = accounts.govee else { throw GoveeError.notConfigured }
+            try await gv.setColor(sku: sku, device: device, rgb: rgb)
+        case .goveeLAN(let ip):
+            try await GoveeLAN.setColor(ip, rgb: rgb)
+        case .switchbot(let id, _, _):
+            guard let sb = accounts.switchBot else { throw SwitchBotError.notConfigured }
+            try await sb.command(id, "setColor", parameter: "\((rgb >> 16) & 0xFF):\((rgb >> 8) & 0xFF):\(rgb & 0xFF)")
+        default:
+            break
+        }
+    }
+
+    static func supportsColor(_ d: Device) -> Bool {
+        switch d.source {
+        case .govee, .goveeLAN: return true
+        case .switchbot(_, let type, let ir): return !ir && (type.lowercased().contains("color") || type.lowercased().contains("strip"))
+        default: return false
         }
     }
 

@@ -132,12 +132,12 @@ struct RoomDetailView: View {
                 Menu {
                     Button("Choose Accessories", systemImage: "checklist") { assigning = true }
                     Button("Turn All On", systemImage: "sun.max.fill") {
-                        for d in devices where [.light, .plug, .wallSwitch, .fan].contains(d.kind) && !store.isOn(d) {
+                        for d in devices where [.light, .backlight, .plug, .wallSwitch, .fan].contains(d.kind) && !store.isOn(d) {
                             store.setPower(d, true)
                         }
                     }
                     Button("Turn All Off", systemImage: "moon.fill") {
-                        for d in devices where [.light, .plug, .wallSwitch, .fan, .tv].contains(d.kind) && store.isOn(d) {
+                        for d in devices where [.light, .backlight, .plug, .wallSwitch, .fan, .tv].contains(d.kind) && store.isOn(d) {
                             store.setPower(d, false)
                         }
                     }

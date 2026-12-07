@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The main accessory tile. Tap toggles; long-press opens controls.
+/// Clear-glass accessory tile: icon top-left, status top-right, name along the bottom.
+/// Tap toggles; long-press opens controls.
 struct DeviceTile: View {
     @Environment(HomeStore.self) private var store
     let device: Device
@@ -18,34 +19,44 @@ struct DeviceTile: View {
                 onDetail()
             }
         } label: {
-            HStack(spacing: 12) {
-                IconBadge(symbol: device.kind.symbol(on: on), tint: tint, active: on || device.kind == .sensor)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(device.name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text(store.statusText(device))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(on ? Color.white.opacity(0.9) : Color.white.opacity(0.6))
-                        .lineLimit(1)
-                        .contentTransition(.numericText())
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top) {
+                    Image(systemName: device.kind.symbol(on: on))
+                        .font(.system(size: 21, weight: .semibold))
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(on || device.kind == .sensor ? tint : Color.white.opacity(0.95))
+                        .shadow(color: on ? tint.opacity(0.8) : .clear, radius: 8)
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(height: 24)
+                    Spacer(minLength: 8)
+                    if state.pending {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.white)
+                    } else {
+                        Text(store.statusText(device))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .lineLimit(1)
+                            .contentTransition(.numericText())
+                    }
                 }
-                Spacer(minLength: 0)
-                if state.pending {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(.white)
-                }
+                Spacer(minLength: 10)
+                Text(device.name)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 70, alignment: .leading)
-            .contentShape(.rect(cornerRadius: 24))
+            .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
+            .contentShape(.rect(cornerRadius: 30))
         }
         .buttonStyle(.plain)
-        .glassCard(24, tint: on ? tint.opacity(0.42) : nil, interactive: true)
-        .opacity(state.reachable ? 1 : 0.55)
+        .glassCard(30, tint: on ? Color.white.opacity(0.14) : nil, interactive: true, clear: true)
+        .opacity(state.reachable ? 1 : 0.5)
         .animation(.snappy, value: on)
         .contextMenu {
             Button("Controls", systemImage: "slider.horizontal.3") { onDetail() }

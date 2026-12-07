@@ -1,11 +1,12 @@
 import SwiftUI
 
 enum DeviceKind: String, Codable, CaseIterable, Hashable {
-    case light, plug, wallSwitch, bot, fan, curtain, sensor, lock, tv, irRemote, other
+    case light, backlight, plug, wallSwitch, bot, fan, curtain, sensor, lock, tv, irRemote, other
 
     var label: String {
         switch self {
         case .light: return "Light"
+        case .backlight: return "Backlight"
         case .plug: return "Plug"
         case .wallSwitch: return "Switch"
         case .bot: return "Bot"
@@ -22,6 +23,7 @@ enum DeviceKind: String, Codable, CaseIterable, Hashable {
     func symbol(on: Bool) -> String {
         switch self {
         case .light: return on ? "lightbulb.fill" : "lightbulb"
+        case .backlight: return on ? "tv.inset.filled" : "tv"
         case .plug: return on ? "powerplug.fill" : "powerplug"
         case .wallSwitch: return on ? "lightswitch.on" : "lightswitch.off"
         case .bot: return "hand.point.up.left.fill"
@@ -38,6 +40,7 @@ enum DeviceKind: String, Codable, CaseIterable, Hashable {
     var tint: Color {
         switch self {
         case .light: return Color(hex: "#FFC53D")
+        case .backlight: return Color(hex: "#FF5FA2")
         case .plug: return Color(hex: "#34D399")
         case .wallSwitch: return Color(hex: "#FF9F43")
         case .bot: return Color(hex: "#2DD4BF")
@@ -59,6 +62,8 @@ enum DeviceSource: Codable, Hashable {
     case switchbot(id: String, type: String, infrared: Bool)
     case fireTV(ip: String)
     case switchbotBLE(id: UUID)
+    case govee(sku: String, device: String)
+    case goveeLAN(ip: String)
 
     var brand: String {
         switch self {
@@ -66,6 +71,7 @@ enum DeviceSource: Codable, Hashable {
         case .switchbot(_, _, let ir): return ir ? "SwitchBot IR" : "SwitchBot"
         case .fireTV: return "Fire TV"
         case .switchbotBLE: return "SwitchBot"
+        case .govee, .goveeLAN: return "Govee"
         }
     }
 
@@ -75,6 +81,8 @@ enum DeviceSource: Codable, Hashable {
         case .switchbot(_, let type, _): return type.isEmpty ? "Cloud" : type
         case .fireTV(let ip): return ip
         case .switchbotBLE: return "Bluetooth"
+        case .govee(let sku, _): return "\(sku) · Cloud"
+        case .goveeLAN(let ip): return "\(ip) · LAN"
         }
     }
 }
@@ -175,7 +183,7 @@ enum DeviceCategory: String, CaseIterable, Identifiable {
 
     func includes(_ kind: DeviceKind) -> Bool {
         switch self {
-        case .lights: return kind == .light
+        case .lights: return kind == .light || kind == .backlight
         case .power: return [.plug, .wallSwitch, .bot, .fan, .other].contains(kind)
         case .climate: return kind == .sensor
         case .shades: return kind == .curtain

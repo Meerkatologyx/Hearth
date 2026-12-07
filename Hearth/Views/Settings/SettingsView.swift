@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var password = ""
     @State private var token = ""
     @State private var secret = ""
+    @State private var goveeKey = ""
     @State private var photoItem: PhotosPickerItem?
 
     var body: some View {
@@ -90,7 +91,21 @@ struct SettingsView: View {
                 } header: {
                     Label("SwitchBot", systemImage: "hand.point.up.left.fill")
                 } footer: {
-                    Text("In the SwitchBot app: Profile → Preferences → About → tap App Version 10 times → Developer Options. Copy the token and secret here. SwitchBot devices need a SwitchBot Hub to work from Hearth.")
+                    Text("In the SwitchBot app: Profile → Preferences → About → tap App Version 10 times → Developer Options. Copy the token and secret here. This is only needed for devices behind a SwitchBot Hub — Bots without a hub work over Bluetooth.")
+                }
+
+                Section {
+                    SecureField("API key", text: $goveeKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("Connect Govee") {
+                        store.saveGovee(key: goveeKey)
+                    }
+                    .disabled(goveeKey.isEmpty)
+                } header: {
+                    Label("Govee", systemImage: "tv.inset.filled")
+                } footer: {
+                    Text("In the Govee Home app: Profile → ⚙︎ Settings → Apply for API Key. Govee emails you the key. Or skip the key: turn on LAN Control in the light's settings and add it by IP from Add Accessories → Add Manually.")
                 }
 
                 Section {
@@ -134,6 +149,7 @@ struct SettingsView: View {
                 password = store.tpPassword
                 token = store.sbToken
                 secret = store.sbSecret
+                goveeKey = store.goveeKey
             }
             .onChange(of: homeName) { _, _ in saveName() }
             .onChange(of: photoItem) { _, item in
