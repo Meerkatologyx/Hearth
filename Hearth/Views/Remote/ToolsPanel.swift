@@ -64,7 +64,7 @@ struct ToolsPanel: View {
                     .font(.footnote)
                     .foregroundStyle(.white.opacity(0.6))
             }
-            ForEach(info, id: \.0) { row in
+            ForEach(info) { row in
                 HStack(alignment: .top) {
                     Text(row.title)
                         .foregroundStyle(.white.opacity(0.6))

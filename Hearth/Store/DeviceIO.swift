@@ -13,6 +13,8 @@ enum DeviceIO {
                 if switchBot != nil && !infrared { others.append(d) }
             case .fireTV:
                 if includeTVs { others.append(d) }
+            case .switchbotBLE:
+                break // Bots don't report state without a hub; we track it locally.
             }
         }
         let groups = Array(tpGroups.values)
@@ -68,7 +70,7 @@ enum DeviceIO {
             } catch {
                 return [(d.id, DeviceState(reachable: false))]
             }
-        case .tplink:
+        case .tplink, .switchbotBLE:
             return []
         }
     }
@@ -98,6 +100,8 @@ enum DeviceIO {
         case .fireTV(let ip):
             let client = await FireTVHub.shared.client(ip)
             _ = try await client.shell("input keyevent \(on ? FireKey.wakeUp.rawValue : FireKey.sleep.rawValue)", timeout: 8)
+        case .switchbotBLE(let id):
+            try await SwitchBotBLE.shared.send(on ? .on : .off, to: id)
         }
     }
 
@@ -108,7 +112,7 @@ enum DeviceIO {
         case .switchbot(let id, _, _):
             guard let sb = switchBot else { throw SwitchBotError.notConfigured }
             try await sb.command(id, "setBrightness", parameter: min(100, max(1, value)))
-        case .fireTV:
+        case .fireTV, .switchbotBLE:
             break
         }
     }

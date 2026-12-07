@@ -151,7 +151,7 @@ final class HomeStore {
             guard let on = s.isOn else { return "Tap to control" }
             return on ? "On" : "Off"
         default:
-            guard let on = s.isOn else { return "—" }
+            guard let on = s.isOn else { return d.kind == .bot ? "Tap to press" : "—" }
             return on ? "On" : "Off"
         }
     }
@@ -262,6 +262,20 @@ final class HomeStore {
 
     func press(_ d: Device) {
         Haptics.tap()
+        if case .switchbotBLE(let id) = d.source {
+            states[d.id]?.pending = true
+            Task {
+                do {
+                    try await SwitchBotBLE.shared.send(.press, to: id)
+                    states[d.id]?.pending = false
+                    Haptics.success()
+                } catch {
+                    states[d.id]?.pending = false
+                    showError("Couldn't press \(d.name)", error)
+                }
+            }
+            return
+        }
         sendSwitchBot(d, "press")
     }
 

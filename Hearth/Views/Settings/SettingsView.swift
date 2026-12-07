@@ -45,8 +45,10 @@ struct SettingsView: View {
                                 }
                                 .buttonStyle(.plain)
                             }
+                            let photo = store.wallpaperImage
+                            let photoSelected = store.data.wallpaper == .photo
                             PhotosPicker(selection: $photoItem, matching: .images) {
-                                WallpaperSwatch(choice: .photo, image: store.wallpaperImage, selected: store.data.wallpaper == .photo)
+                                WallpaperSwatch(choice: .photo, image: photo, selected: photoSelected)
                             }
                             .buttonStyle(.plain)
                         }

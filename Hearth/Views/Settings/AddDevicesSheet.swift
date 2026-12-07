@@ -122,6 +122,9 @@ struct AddDevicesSheet: View {
     @State private var switchBotError: String?
     @State private var loadingSwitchBot = false
     @State private var showManual = false
+    @State private var bleFound: [Discovered] = []
+    @State private var bleScanning = false
+    @State private var bleError: String?
 
     var body: some View {
         NavigationStack {
@@ -201,6 +204,32 @@ struct AddDevicesSheet: View {
                 }
 
                 Section {
+                    HStack {
+                        Label(bleScanning ? "Looking for Bots…" : "SwitchBot Bots nearby", systemImage: "dot.radiowaves.left.and.right")
+                            .symbolEffect(.variableColor.iterative, isActive: bleScanning)
+                        Spacer()
+                        if bleScanning {
+                            ProgressView()
+                        } else {
+                            Button("Search") { Task { await scanBluetooth() } }
+                                .buttonStyle(.glass)
+                        }
+                    }
+                    if let bleError {
+                        Text(bleError)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                    ForEach(bleFound) { item in
+                        FoundRow(item: item)
+                    }
+                } header: {
+                    Text("Bluetooth")
+                } footer: {
+                    Text("Works without a SwitchBot Hub. Your iPhone needs to be within Bluetooth range of the Bot to press it.")
+                }
+
+                Section {
                     Button {
                         showManual = true
                     } label: {
@@ -214,7 +243,7 @@ struct AddDevicesSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    let addable = (scanner.found + switchBotFound).filter { item in
+                    let addable = (scanner.found + switchBotFound + bleFound).filter { item in
                         guard let source = item.source else { return false }
                         return !store.contains(source)
                     }
@@ -235,6 +264,31 @@ struct AddDevicesSheet: View {
                 async let cloud: Void = loadSwitchBot()
                 _ = await (wifi, cloud)
             }
+        }
+    }
+
+    private func scanBluetooth() async {
+        bleScanning = true
+        bleError = nil
+        defer { bleScanning = false }
+        do {
+            let bots = try await SwitchBotBLE.shared.scanForBots(seconds: 6)
+            withAnimation(.snappy) {
+                bleFound = bots.enumerated().map { index, bot in
+                    var detail = "Bluetooth · signal \(bot.rssi) dBm"
+                    if let b = bot.battery { detail += " · battery \(b)%" }
+                    return Discovered(
+                        id: "ble|\(bot.id.uuidString)",
+                        name: bots.count > 1 ? "SwitchBot Bot \(index + 1)" : "SwitchBot Bot",
+                        subtitle: detail,
+                        kind: .bot,
+                        source: .switchbotBLE(id: bot.id)
+                    )
+                }
+            }
+            if bots.isEmpty { bleError = "No Bots found. Move closer to it and search again." }
+        } catch {
+            bleError = error.localizedDescription
         }
     }
 

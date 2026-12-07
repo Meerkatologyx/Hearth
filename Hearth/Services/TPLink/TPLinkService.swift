@@ -58,6 +58,14 @@ actor TPLinkService {
         do {
             try await s.ensureReady()
             sessions[host] = s
+            // The login variant doesn't reliably tell us the message format (newer Kasa
+            // switches like HS200 v5 pair the new login with the classic Kasa JSON), so ask.
+            if let raw = try? await s.iot(TPParse.sysinfoQuery), (try? TPParse.iot(raw)) != nil {
+                return .ok(.klapIOT)
+            }
+            if (try? await s.smart("get_device_info"))?["device_on"] != nil {
+                return .ok(.klapSmart)
+            }
             return await s.variant == .v1 ? .ok(.klapIOT) : .ok(.klapSmart)
         } catch KlapError.badCredentials {
             return .needsLogin

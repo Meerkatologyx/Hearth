@@ -58,12 +58,14 @@ enum DeviceSource: Codable, Hashable {
     case tplink(ip: String, proto: TPProtocol, childId: String?)
     case switchbot(id: String, type: String, infrared: Bool)
     case fireTV(ip: String)
+    case switchbotBLE(id: UUID)
 
     var brand: String {
         switch self {
         case .tplink(_, let proto, _): return proto == .klapSmart ? "Tapo" : "Kasa"
         case .switchbot(_, _, let ir): return ir ? "SwitchBot IR" : "SwitchBot"
         case .fireTV: return "Fire TV"
+        case .switchbotBLE: return "SwitchBot"
         }
     }
 
@@ -72,6 +74,7 @@ enum DeviceSource: Codable, Hashable {
         case .tplink(let ip, _, let child): return child == nil ? ip : "\(ip) · outlet"
         case .switchbot(_, let type, _): return type.isEmpty ? "Cloud" : type
         case .fireTV(let ip): return ip
+        case .switchbotBLE: return "Bluetooth"
         }
     }
 }
