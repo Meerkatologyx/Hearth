@@ -1,0 +1,203 @@
+import SwiftUI
+
+enum RemoteSection: String, CaseIterable, Identifiable {
+    case remote, apps, keyboard, tools
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+}
+
+struct RemoteView: View {
+    @Environment(HomeStore.self) private var store
+    @State private var section: RemoteSection = .remote
+    @State private var showAdd = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let tv = store.selectedTV {
+                    ScrollView {
+                        VStack(spacing: 20) {
+                            TVHeader(tv: tv)
+                            Picker("Section", selection: $section) {
+                                ForEach(RemoteSection.allCases) { s in
+                                    Text(s.title).tag(s)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+
+                            switch section {
+                            case .remote: RemotePad(tv: tv)
+                            case .apps: AppsPanel(tv: tv)
+                            case .keyboard: KeyboardPanel(tv: tv)
+                            case .tools: ToolsPanel(tv: tv)
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 40)
+                        .animation(.snappy, value: section)
+                    }
+                    .scrollIndicators(.hidden)
+                } else {
+                    NoTVView { showAdd = true }
+                }
+            }
+            .background { WallpaperView(dim: 0.4) }
+            .navigationTitle("Remote")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if store.tvs.count > 1 {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            ForEach(store.tvs) { tv in
+                                Button {
+                                    store.selectTV(tv)
+                                } label: {
+                                    if tv.id == store.selectedTV?.id {
+                                        Label(tv.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(tv.name)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "tv.badge.wifi")
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $showAdd) { AddDevicesSheet() }
+        }
+    }
+}
+
+private struct TVHeader: View {
+    @Environment(HomeStore.self) private var store
+    let tv: Device
+
+    var body: some View {
+        let status = store.tvConnection(tv)
+        let state = store.state(tv)
+        HStack(spacing: 14) {
+            IconBadge(symbol: "tv.fill", tint: DeviceKind.tv.tint, active: state.isOn == true, size: 48)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(tv.name)
+                    .font(.headline)
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(dotColor(status))
+                        .frame(width: 8, height: 8)
+                        .shadow(color: dotColor(status), radius: 4)
+                    Text(subtitle(status, state))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+            if status == .connecting {
+                ProgressView().tint(.white)
+            } else if !status.isConnected {
+                Button("Connect") { store.connectTV(tv) }
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.glassProminent)
+            } else {
+                Button {
+                    Task { await store.refresh([tv]) }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .glassCircle(interactive: true)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(14)
+        .glassCard(28)
+        .overlay(alignment: .bottom) {
+            if status == .awaitingApproval {
+                Text("On the TV, select “Allow” and tick “Always allow from this computer”.")
+                    .font(.caption)
+                    .multilineTextAlignment(.center)
+                    .padding(10)
+                    .glassCard(16, tint: .orange.opacity(0.4))
+                    .offset(y: 54)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.bottom, status == .awaitingApproval ? 50 : 0)
+        .task(id: tv.id) {
+            if !store.tvConnection(tv).isConnected { store.connectTV(tv) }
+        }
+    }
+
+    private func dotColor(_ s: ADBStatus) -> Color {
+        switch s {
+        case .connected: return .green
+        case .connecting, .awaitingApproval: return .orange
+        case .disconnected: return .gray
+        case .failed: return .red
+        }
+    }
+
+    private func subtitle(_ s: ADBStatus, _ state: DeviceState) -> String {
+        guard s.isConnected else { return s.label }
+        if state.isOn == false { return "Asleep" }
+        if let pkg = state.detail { return "Now: \(TVCatalog.name(for: pkg))" }
+        return "Connected"
+    }
+}
+
+private struct NoTVView: View {
+    var onAdd: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                Image(systemName: "av.remote.fill")
+                    .font(.system(size: 54))
+                    .symbolEffect(.pulse)
+                Text("No Fire TV yet")
+                    .font(.title2.weight(.bold))
+                VStack(alignment: .leading, spacing: 10) {
+                    Step(n: 1, text: "On the Fire TV: Settings → My Fire TV → About → click the device name 7 times.")
+                    Step(n: 2, text: "Back in My Fire TV → Developer Options, turn on ADB Debugging.")
+                    Step(n: 3, text: "Scan for accessories here, add the Fire TV, then tap Allow on the TV.")
+                }
+                .padding(18)
+                .glassCard(26)
+                Button {
+                    onAdd()
+                } label: {
+                    Label("Find my Fire TV", systemImage: "magnifyingglass")
+                        .font(.headline)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.glassProminent)
+            }
+            .foregroundStyle(.white)
+            .padding(24)
+            .padding(.top, 30)
+        }
+    }
+
+    private struct Step: View {
+        let n: Int
+        let text: String
+
+        var body: some View {
+            HStack(alignment: .top, spacing: 12) {
+                Text("\(n)")
+                    .font(.caption.weight(.bold))
+                    .frame(width: 24, height: 24)
+                    .glassCircle(tint: Color.accentColor.opacity(0.6))
+                Text(text)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+        }
+    }
+}

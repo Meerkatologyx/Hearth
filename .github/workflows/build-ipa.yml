@@ -1,0 +1,78 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Select newest Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n 1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Archive (unsigned)
+        run: |
+          set -o pipefail
+          if command -v xcbeautify >/dev/null; then FORMAT="xcbeautify --renderer github-actions"; else FORMAT="cat"; fi
+          xcodebuild \
+            -project Hearth.xcodeproj \
+            -scheme Hearth \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Hearth.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            archive 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | $FORMAT
+
+      - name: Package IPA
+        run: |
+          APP="$RUNNER_TEMP/Hearth.xcarchive/Products/Applications/Hearth.app"
+          test -d "$APP"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          # Ad-hoc sign so on-device signers (Feather, ESign, KSign...) can re-sign it.
+          codesign --force --sign - --timestamp=none --generate-entitlement-der "$RUNNER_TEMP/ipa/Payload/Hearth.app"
+          codesign --verify --verbose=2 "$RUNNER_TEMP/ipa/Payload/Hearth.app"
+          otool -l "$RUNNER_TEMP/ipa/Payload/Hearth.app/Hearth" | grep -q LC_CODE_SIGNATURE
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry Hearth-unsigned.ipa Payload
+          ls -lh Hearth-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: Hearth-unsigned-${{ github.run_number }}
+          path: ${{ runner.temp }}/ipa/Hearth-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: xcodebuild-log-${{ github.run_number }}
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore

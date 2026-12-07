@@ -1,0 +1,370 @@
+import SwiftUI
+import Observation
+
+@MainActor
+@Observable
+final class NetworkScanner {
+    var found: [Discovered] = []
+    var scanning = false
+    var progress: Double = 0
+    var message: String?
+
+    func scan() async {
+        guard !scanning else { return }
+        guard let ip = LocalNetwork.wifiIPv4() else {
+            message = "Connect your iPhone to the same Wi-Fi as your devices."
+            return
+        }
+        let parts = ip.split(separator: ".")
+        guard parts.count == 4 else { return }
+        let prefix = parts.dropLast().joined(separator: ".")
+        let hosts = (1...254).map { "\(prefix).\($0)" }.filter { $0 != ip }
+
+        scanning = true
+        message = nil
+        progress = 0
+        found = []
+        var done = 0
+        let total = Double(hosts.count)
+
+        await withTaskGroup(of: [Discovered].self) { group in
+            var iterator = hosts.makeIterator()
+            for _ in 0..<48 {
+                if let host = iterator.next() {
+                    group.addTask { await Self.probe(host) }
+                }
+            }
+            while let result = await group.next() {
+                done += 1
+                progress = Double(done) / total
+                if !result.isEmpty {
+                    withAnimation(.snappy) { found.append(contentsOf: result) }
+                }
+                if let host = iterator.next() {
+                    group.addTask { await Self.probe(host) }
+                }
+            }
+        }
+        scanning = false
+        if found.isEmpty {
+            message = "Nothing found. If iOS asked about Local Network access, allow it in Settings → Privacy → Local Network, then scan again."
+        }
+    }
+
+    nonisolated static func probe(_ host: String) async -> [Discovered] {
+        async let kasa = TCPConnection.probe(host: host, port: 9999)
+        async let http = TCPConnection.probe(host: host, port: 80)
+        async let adb = TCPConnection.probe(host: host, port: 5555)
+        let (hasKasa, hasHTTP, hasADB) = await (kasa, http, adb)
+
+        var out: [Discovered] = []
+        if hasKasa, let info = try? await TPLinkService.shared.info(host: host, proto: .legacy) {
+            out += discoveries(info, host: host, proto: .legacy)
+        } else if hasHTTP {
+            switch await TPLinkService.shared.probeKlap(host) {
+            case .ok(let proto):
+                if let info = try? await TPLinkService.shared.info(host: host, proto: proto) {
+                    out += discoveries(info, host: host, proto: proto)
+                }
+            case .needsLogin:
+                out.append(Discovered(
+                    id: "tp|\(host)|login",
+                    name: "TP-Link device",
+                    subtitle: host,
+                    kind: .plug,
+                    source: nil,
+                    note: "Add your TP-Link (Kasa/Tapo app) login in Settings to use this one."
+                ))
+            case .notKlap:
+                break
+            }
+        }
+        if hasADB {
+            out.append(Discovered(
+                id: "adb|\(host)",
+                name: "Fire TV",
+                subtitle: "\(host) · ADB",
+                kind: .tv,
+                source: .fireTV(ip: host)
+            ))
+        }
+        return out
+    }
+
+    nonisolated private static func discoveries(_ info: TPInfo, host: String, proto: TPProtocol) -> [Discovered] {
+        let brand = proto == .klapSmart ? "Tapo" : "Kasa"
+        if !info.children.isEmpty {
+            return info.children.map { child in
+                Discovered(
+                    id: "tp|\(host)|\(child.id)",
+                    name: child.name,
+                    subtitle: "\(brand) \(info.model) outlet · \(host)",
+                    kind: .plug,
+                    source: .tplink(ip: host, proto: proto, childId: child.id)
+                )
+            }
+        }
+        return [Discovered(
+            id: "tp|\(host)",
+            name: info.name,
+            subtitle: "\(brand) \(info.model) · \(host)",
+            kind: info.kind,
+            source: .tplink(ip: host, proto: proto, childId: nil)
+        )]
+    }
+}
+
+struct AddDevicesSheet: View {
+    @Environment(HomeStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var scanner = NetworkScanner()
+    @State private var switchBotFound: [Discovered] = []
+    @State private var switchBotError: String?
+    @State private var loadingSwitchBot = false
+    @State private var showManual = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack(spacing: 14) {
+                        ZStack {
+                            Circle()
+                                .stroke(Color.white.opacity(0.15), lineWidth: 4)
+                            Circle()
+                                .trim(from: 0, to: scanner.progress)
+                                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                            Image(systemName: "wifi")
+                                .font(.headline)
+                                .symbolEffect(.variableColor.iterative, isActive: scanner.scanning)
+                        }
+                        .frame(width: 44, height: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(scanner.scanning ? "Scanning your Wi-Fi…" : "Wi-Fi devices")
+                                .font(.headline)
+                            Text(scanner.scanning ? "\(Int(scanner.progress * 100))% · \(scanner.found.count) found" : "Kasa, Tapo and Fire TV")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if !scanner.scanning {
+                            Button("Scan") { Task { await scanner.scan() } }
+                                .buttonStyle(.glassProminent)
+                        }
+                    }
+                    .padding(.vertical, 4)
+
+                    if let msg = scanner.message {
+                        Text(msg)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    ForEach(scanner.found) { item in
+                        FoundRow(item: item)
+                    }
+                } footer: {
+                    Text("Fire TV needs ADB Debugging turned on (Settings → My Fire TV → Developer Options).")
+                }
+
+                Section {
+                    if store.switchBot == nil {
+                        Label("Add your SwitchBot token in Settings to import devices.", systemImage: "key.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else if loadingSwitchBot {
+                        HStack {
+                            ProgressView()
+                            Text("Asking SwitchBot…").foregroundStyle(.secondary)
+                        }
+                    } else if let switchBotError {
+                        Text(switchBotError)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    } else if switchBotFound.isEmpty {
+                        Text("No SwitchBot devices on this account.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(switchBotFound) { item in
+                        FoundRow(item: item)
+                    }
+                } header: {
+                    HStack {
+                        Text("SwitchBot")
+                        Spacer()
+                        if store.switchBot != nil {
+                            Button("Refresh") { Task { await loadSwitchBot() } }
+                                .font(.caption.weight(.semibold))
+                        }
+                    }
+                }
+
+                Section {
+                    Button {
+                        showManual = true
+                    } label: {
+                        Label("Add by IP Address", systemImage: "keyboard")
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background { WallpaperView(dim: 0.45) }
+            .navigationTitle("Add Accessories")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    let addable = (scanner.found + switchBotFound).filter { item in
+                        guard let source = item.source else { return false }
+                        return !store.contains(source)
+                    }
+                    if !addable.isEmpty {
+                        Button("Add All (\(addable.count))") {
+                            for item in addable { store.add(item) }
+                            Haptics.success()
+                        }
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showManual) { ManualAddSheet() }
+            .task {
+                async let wifi: Void = scanner.scan()
+                async let cloud: Void = loadSwitchBot()
+                _ = await (wifi, cloud)
+            }
+        }
+    }
+
+    private func loadSwitchBot() async {
+        guard store.switchBot != nil else { return }
+        loadingSwitchBot = true
+        switchBotError = nil
+        do {
+            switchBotFound = try await store.switchBotDiscoveries()
+        } catch {
+            switchBotError = error.localizedDescription
+        }
+        loadingSwitchBot = false
+    }
+}
+
+private struct FoundRow: View {
+    @Environment(HomeStore.self) private var store
+    let item: Discovered
+
+    var body: some View {
+        let added = item.source.map { store.contains($0) } ?? false
+        HStack(spacing: 12) {
+            IconBadge(symbol: item.kind.symbol(on: true), tint: item.kind.tint, active: item.source != nil, size: 38)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name)
+                    .font(.subheadline.weight(.semibold))
+                Text(item.note ?? item.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(item.note == nil ? Color.secondary : Color.orange)
+                    .lineLimit(2)
+            }
+            Spacer()
+            if item.source != nil {
+                if added {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(.green)
+                        .transition(.scale.combined(with: .opacity))
+                } else {
+                    Button("Add") {
+                        withAnimation(.snappy) { _ = store.add(item) }
+                        Haptics.tap()
+                    }
+                    .buttonStyle(.glass)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct ManualAddSheet: View {
+    @Environment(HomeStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    enum Kind: String, CaseIterable, Identifiable {
+        case fireTV = "Fire TV"
+        case kasa = "Kasa (older)"
+        case tplink = "Tapo / newer Kasa"
+        var id: String { rawValue }
+    }
+
+    @State private var kind: Kind = .fireTV
+    @State private var ip = ""
+    @State private var working = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("Type", selection: $kind) {
+                    ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
+                }
+                TextField("IP address, e.g. 192.168.1.40", text: $ip)
+                    .keyboardType(.decimalPad)
+                if let error {
+                    Text(error).foregroundStyle(.orange).font(.footnote)
+                }
+            }
+            .navigationTitle("Add by IP")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if working {
+                        ProgressView()
+                    } else {
+                        Button("Add") { Task { await add() } }
+                            .disabled(ip.split(separator: ".").count != 4)
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+
+    private func add() async {
+        let host = ip.trimmingCharacters(in: .whitespaces)
+        working = true
+        error = nil
+        defer { working = false }
+        switch kind {
+        case .fireTV:
+            store.add(Discovered(id: "adb|\(host)", name: "Fire TV", subtitle: host, kind: .tv, source: .fireTV(ip: host)))
+            dismiss()
+        case .kasa, .tplink:
+            do {
+                var proto: TPProtocol = .legacy
+                if kind == .tplink {
+                    switch await TPLinkService.shared.probeKlap(host) {
+                    case .ok(let p): proto = p
+                    case .needsLogin: throw KlapError.badCredentials
+                    case .notKlap: throw KlapError.notKlap
+                    }
+                }
+                let info = try await TPLinkService.shared.info(host: host, proto: proto)
+                if info.children.isEmpty {
+                    store.add(Discovered(id: "tp|\(host)", name: info.name, subtitle: host, kind: info.kind, source: .tplink(ip: host, proto: proto, childId: nil)))
+                } else {
+                    for child in info.children {
+                        store.add(Discovered(id: "tp|\(host)|\(child.id)", name: child.name, subtitle: host, kind: .plug, source: .tplink(ip: host, proto: proto, childId: child.id)))
+                    }
+                }
+                dismiss()
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
