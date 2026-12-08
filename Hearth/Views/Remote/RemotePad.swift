@@ -10,7 +10,7 @@ struct RemotePad: View {
     var height: CGFloat = 640
 
     /// The remote's height at full size.
-    private static let natural: CGFloat = 620
+    private static let natural: CGFloat = 590
 
     var body: some View {
         let s = min(1, max(0.68, height / Self.natural))
@@ -51,40 +51,15 @@ struct RemotePad: View {
                              down: { store.sendKey(tv, .volumeDown) })
             }
         }
-        .padding(.horizontal, 22 * s)
-        .padding(.top, 18 * s)
-        .padding(.bottom, 26 * s)
-        .background { RemoteBody(radius: 54 * s) }
+        .padding(.top, 6 * s)
         .frame(maxWidth: .infinity)
     }
 }
 
 // MARK: - Body and keys
 
-/// The brushed, frosted slab the keys sit on.
-private struct RemoteBody: View {
-    let radius: CGFloat
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        shape
-            .fill(.ultraThinMaterial)
-            .overlay {
-                shape.fill(LinearGradient(
-                    colors: [.white.opacity(0.32), .white.opacity(0.14), .white.opacity(0.22)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing))
-            }
-            .overlay {
-                shape.strokeBorder(LinearGradient(
-                    colors: [.white.opacity(0.7), .white.opacity(0.15), .white.opacity(0.4)],
-                    startPoint: .top, endPoint: .bottom), lineWidth: 1)
-            }
-            .shadow(color: .black.opacity(0.35), radius: 24, y: 14)
-    }
-}
-
-/// Black glass, like the Siri Remote's keys.
-private let keyGlass = Glass.regular.tint(.black.opacity(0.62)).interactive()
+/// The same clear Liquid Glass as the rest of Hearth.
+private let keyGlass = Glass.regular.interactive()
 
 /// Tap = action. Hold = `hold` if given, otherwise keeps repeating `action` when `repeats`.
 private struct PressArea: ViewModifier {
@@ -140,7 +115,7 @@ private struct RoundKey: View {
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: size * 0.3, weight: .medium))
+            .font(.system(size: size * 0.32, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .glassEffect(keyGlass, in: .circle)
@@ -158,9 +133,9 @@ private struct SmallKey: View {
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: size * 0.4, weight: .semibold))
-            .foregroundStyle(tint ?? .white)
+            .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .glassEffect(keyGlass, in: .circle)
+            .glassEffect(makeGlass(tint: tint?.opacity(0.7), interactive: true), in: .circle)
             .contentShape(.circle)
             .modifier(PressArea(action: action))
     }
@@ -183,7 +158,7 @@ private struct VolumeRocker: View {
 
     private func half(_ symbol: String, _ action: @escaping () -> Void) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: width * 0.3, weight: .light))
+            .font(.system(size: width * 0.3, weight: .semibold))
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(.rect)
@@ -216,7 +191,7 @@ private struct ClickPad: View {
         ZStack {
             Circle()
                 .fill(.clear)
-                .glassEffect(.regular.tint(.black.opacity(0.62)), in: .circle)
+                .glassEffect(.regular, in: .circle)
 
             ForEach([FireKey.up, .down, .left, .right], id: \.rawValue) { dir in
                 Circle()
@@ -226,24 +201,21 @@ private struct ClickPad: View {
             }
 
             Circle()
-                .fill(
-                    RadialGradient(colors: [.white.opacity(clicked == .center ? 0.16 : 0.07), .black.opacity(0.25)],
-                                   center: .center, startRadius: 0, endRadius: inner / 2)
-                )
-                .overlay { Circle().strokeBorder(.white.opacity(0.1), lineWidth: 1) }
-                .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                .fill(.clear)
                 .frame(width: inner, height: inner)
+                .glassEffect(.regular.tint(.white.opacity(clicked == .center ? 0.2 : 0.08)), in: .circle)
 
             if let touch {
                 Circle()
                     .fill(RadialGradient(colors: [.white.opacity(0.28), .clear], center: .center, startRadius: 2, endRadius: diameter * 0.22))
                     .frame(width: diameter * 0.44, height: diameter * 0.44)
                     .position(touch)
+                    .frame(width: diameter, height: diameter)
+                    .clipShape(.circle)
                     .allowsHitTesting(false)
             }
         }
         .frame(width: diameter, height: diameter)
-        .clipShape(.circle)
         .contentShape(.circle)
         .scaleEffect(clicked == nil ? 1 : 0.985)
         .animation(.snappy(duration: 0.15), value: clicked)
