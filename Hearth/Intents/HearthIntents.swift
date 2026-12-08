@@ -285,7 +285,7 @@ struct HearthShortcuts: AppShortcutsProvider {
             phrases: [
                 "Run \(\.$scene) in \(.applicationName)",
                 "Set \(\.$scene) in \(.applicationName)",
-                "Start \(\.$scene) with \(.applicationName)",
+                "Start \(\.$scene) in \(.applicationName)",
                 "\(.applicationName) \(\.$scene)",
             ],
             shortTitle: "Run Scene",
@@ -295,7 +295,7 @@ struct HearthShortcuts: AppShortcutsProvider {
             intent: TurnOnIntent(),
             phrases: [
                 "Turn on \(\.$device) in \(.applicationName)",
-                "Turn on the \(\.$device) with \(.applicationName)",
+                "Turn on the \(\.$device) in \(.applicationName)",
                 "\(.applicationName) turn on \(\.$device)",
             ],
             shortTitle: "Turn On",
@@ -305,7 +305,7 @@ struct HearthShortcuts: AppShortcutsProvider {
             intent: TurnOffIntent(),
             phrases: [
                 "Turn off \(\.$device) in \(.applicationName)",
-                "Turn off the \(\.$device) with \(.applicationName)",
+                "Turn off the \(\.$device) in \(.applicationName)",
                 "\(.applicationName) turn off \(\.$device)",
             ],
             shortTitle: "Turn Off",
@@ -315,7 +315,7 @@ struct HearthShortcuts: AppShortcutsProvider {
             intent: PressBotIntent(),
             phrases: [
                 "Press \(\.$bot) in \(.applicationName)",
-                "Press the \(\.$bot) with \(.applicationName)",
+                "Press the \(\.$bot) in \(.applicationName)",
                 "\(.applicationName) press \(\.$bot)",
             ],
             shortTitle: "Press Bot",
@@ -326,7 +326,7 @@ struct HearthShortcuts: AppShortcutsProvider {
             phrases: [
                 "Turn everything off in \(.applicationName)",
                 "\(.applicationName) all off",
-                "Turn off everything with \(.applicationName)",
+                "Turn off everything in \(.applicationName)",
             ],
             shortTitle: "All Off",
             systemImageName: "moon.fill"

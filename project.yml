@@ -53,6 +53,9 @@ targets:
         NSBonjourServices:
           - _hearth._tcp
           - _bonjour._tcp
+        INAlternativeAppNames:
+          - INAlternativeAppName: My Room
+            INAlternativeAppNamePronunciationHint: my room
         UIBackgroundModes:
           - bluetooth-central
         NSPhotoLibraryUsageDescription: Pick a photo to use as your Hearth wallpaper.
