@@ -14,6 +14,10 @@ struct HearthApp: App {
 }
 
 struct RootView: View {
+    /// The Siri Remote symbol (clickpad remote), with older names as fallbacks.
+    static let remoteSymbol = ["appletvremote.gen4.fill", "appletvremote.gen3.fill", "av.remote.fill"]
+        .first { UIImage(systemName: $0) != nil } ?? "av.remote.fill"
+
     @Environment(HomeStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
 
@@ -23,7 +27,7 @@ struct RootView: View {
             Tab("Home", systemImage: "house.fill", value: AppTab.home) {
                 HomeView()
             }
-            Tab("Remote", systemImage: "av.remote.fill", value: AppTab.remote) {
+            Tab("Remote", systemImage: Self.remoteSymbol, value: AppTab.remote) {
                 RemoteView()
             }
             Tab("Settings", systemImage: "gearshape.fill", value: AppTab.settings) {

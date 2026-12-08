@@ -16,28 +16,44 @@ struct RemoteView: View {
         NavigationStack {
             Group {
                 if let tv = store.selectedTV {
-                    ScrollView {
-                        VStack(spacing: 20) {
-                            TVHeader(tv: tv)
-                            Picker("Section", selection: $section) {
-                                ForEach(RemoteSection.allCases) { s in
-                                    Text(s.title).tag(s)
+                    let connected = store.tvConnection(tv).isConnected
+                    GeometryReader { geo in
+                        ScrollView {
+                            VStack(spacing: 14) {
+                                // Only while it needs attention; once connected the status sits up top.
+                                if !connected {
+                                    TVHeader(tv: tv)
+                                        .transition(.opacity.combined(with: .move(edge: .top)))
+                                }
+                                Picker("Section", selection: $section) {
+                                    ForEach(RemoteSection.allCases) { s in
+                                        Text(s.title).tag(s)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+
+                                switch section {
+                                case .remote:
+                                    // Fit the whole remote between the picker and the player / tab bar.
+                                    RemotePad(tv: tv, height: geo.size.height - 60 - (connected ? 0 : 110))
+                                case .apps: AppsPanel(tv: tv)
+                                case .keyboard: KeyboardPanel(tv: tv)
+                                case .tools: ToolsPanel(tv: tv)
                                 }
                             }
-                            .pickerStyle(.segmented)
-
-                            switch section {
-                            case .remote: RemotePad(tv: tv)
-                            case .apps: AppsPanel(tv: tv)
-                            case .keyboard: KeyboardPanel(tv: tv)
-                            case .tools: ToolsPanel(tv: tv)
-                            }
+                            .padding(.horizontal, 18)
+                            .padding(.top, 6)
+                            .padding(.bottom, section == .remote ? 10 : 40)
+                            .animation(.snappy, value: section)
+                            .animation(.snappy, value: connected)
                         }
-                        .padding(.horizontal, 18)
-                        .padding(.bottom, 40)
-                        .animation(.snappy, value: section)
+                        .scrollIndicators(.hidden)
+                        // Swipes on the clickpad must never scroll the page.
+                        .scrollDisabled(section == .remote && connected)
                     }
-                    .scrollIndicators(.hidden)
+                    .task(id: tv.id) {
+                        store.connectTV(tv)
+                    }
                 } else {
                     NoTVView { showAdd = true }
                 }
@@ -46,6 +62,11 @@ struct RemoteView: View {
             .navigationTitle("Remote")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let tv = store.selectedTV {
+                    ToolbarItem(placement: .principal) {
+                        TVStatusPill(tv: tv)
+                    }
+                }
                 if store.tvs.count > 1 {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
@@ -150,9 +171,6 @@ private struct TVHeader: View {
             }
         }
         .animation(.snappy, value: status)
-        .task(id: tv.id) {
-            store.connectTV(tv)
-        }
     }
 
     /// What to do next. Based on the Fire TV notes: ADB debugging switches itself off after some
@@ -190,6 +208,61 @@ private struct TVHeader: View {
         guard s.isConnected else { return s.label }
         if state.isOn == false { return "Asleep" }
         if let pkg = state.detail { return "Now: \(TVCatalog.name(for: pkg))" }
+        return "Connected"
+    }
+}
+
+/// The TV's name and status in the navigation bar, in place of the big header card.
+/// Tap to refresh (or reconnect).
+private struct TVStatusPill: View {
+    @Environment(HomeStore.self) private var store
+    let tv: Device
+
+    var body: some View {
+        let status = store.tvConnection(tv)
+        let state = store.state(tv)
+        Button {
+            Haptics.tap()
+            if status.isConnected {
+                Task { await store.refresh([tv]) }
+            } else {
+                store.connectTV(tv)
+            }
+        } label: {
+            VStack(spacing: 1) {
+                Text(tv.name)
+                    .font(.subheadline.weight(.semibold))
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(color(status))
+                        .frame(width: 6, height: 6)
+                        .shadow(color: color(status), radius: 3)
+                    Text(subtitle(status, state))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+                .lineLimit(1)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+        }
+        .buttonStyle(.plain)
+        .animation(.snappy, value: status)
+    }
+
+    private func color(_ s: ADBStatus) -> Color {
+        switch s {
+        case .connected: .green
+        case .connecting, .awaitingApproval: .orange
+        case .disconnected: .gray
+        case .failed: .red
+        }
+    }
+
+    private func subtitle(_ s: ADBStatus, _ state: DeviceState) -> String {
+        guard s.isConnected else { return s.label }
+        if state.isOn == false { return "Asleep" }
+        if let pkg = state.detail { return TVCatalog.name(for: pkg) }
         return "Connected"
     }
 }
