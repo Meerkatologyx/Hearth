@@ -8,7 +8,7 @@ struct FoundGovee: Hashable {
 
     /// "Govee_H6097_6568" → "H6097"
     var model: String? {
-        name.split(separator: "_").first { $0.count >= 5 && $0.first == "H" }.map(String.init)
+        name.components(separatedBy: "_").first { $0.count >= 5 && $0.hasPrefix("H") }
     }
 }
 
