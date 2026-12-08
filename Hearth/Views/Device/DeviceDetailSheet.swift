@@ -96,10 +96,6 @@ private struct DeviceDetailContent: View {
                 .multilineTextAlignment(.center)
             HStack(spacing: 6) {
                 Text(store.statusText(device))
-                if let room = store.room(device.roomId) {
-                    Text("·")
-                    Text(room.name)
-                }
             }
             .font(.subheadline)
             .foregroundStyle(.white.opacity(0.7))
@@ -233,21 +229,6 @@ private struct DeviceDetailContent: View {
                     .multilineTextAlignment(.trailing)
                     .submitLabel(.done)
                     .onSubmit { store.rename(device, to: name) }
-            }
-            Divider().overlay(Color.white.opacity(0.1))
-            SettingRow(symbol: "square.split.2x2", title: "Room") {
-                Menu {
-                    Button("None") { store.setRoom(device, nil) }
-                    ForEach(store.data.rooms) { room in
-                        Button(room.name, systemImage: room.icon) { store.setRoom(device, room.id) }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(store.room(device.roomId)?.name ?? "None")
-                        Image(systemName: "chevron.up.chevron.down").font(.caption)
-                    }
-                    .foregroundStyle(.white.opacity(0.8))
-                }
             }
             Divider().overlay(Color.white.opacity(0.1))
             SettingRow(symbol: "square.grid.2x2", title: "Show As") {

@@ -68,11 +68,17 @@ actor ADBClient {
         let payload: Data
     }
 
-    init(host: String, port: UInt16 = 5555,
+    /// False for helper connections: never send the key / show an Allow prompt from them.
+    private let allowPrompt: Bool
+    private var streamLocal: UInt32 = 0
+    private var streamRemote: UInt32 = 0
+
+    init(host: String, port: UInt16 = 5555, allowPrompt: Bool = true,
          onStatus: @escaping @Sendable (ADBStatus) -> Void,
          onLog: @escaping @Sendable (String) -> Void = { _ in }) {
         self.host = host
         self.port = port
+        self.allowPrompt = allowPrompt
         self.onStatus = onStatus
         self.onLog = onLog
     }
@@ -197,6 +203,8 @@ actor ADBClient {
                         sentSignature = true
                         note("TV asked who this is. Signing with Hearth's key")
                         try await write(c, ADB.AUTH, ADB.authSignature, 0, try ADBKey.sign(m.payload, key: key))
+                    } else if !allowPrompt {
+                        throw ADBFailure(message: "TV hasn't allowed this iPhone yet")
                     } else {
                         // TV doesn't know this phone yet: send our public key and wait for the user to tap Allow.
                         let blob = try ADBKey.publicKeyBlob(key)
@@ -218,6 +226,80 @@ actor ADBClient {
                 note("Failed: \(Self.describe(error)) (\(error.shortNetworkDescription))")
                 status = .failed(Self.describe(error))
             }
+            throw error
+        }
+    }
+
+    // MARK: Long-lived stream (the key helper)
+
+    /// Opens a stream that stays open (e.g. a shell running the key helper) and waits until its
+    /// output contains `marker`. A client used for this does nothing else.
+    func startStream(_ destination: String, marker: String, timeout: TimeInterval) async throws {
+        await acquire()
+        defer { release() }
+        streamLocal = 0
+        streamRemote = 0
+        try await connectLocked()
+        guard let c = conn else { throw NetError.closed }
+        let local = nextLocalId
+        nextLocalId &+= 1
+        c.armDeadline(timeout)
+        defer { c.disarm() }
+        try await write(c, ADB.OPEN, local, 0, Data((destination + "\0").utf8))
+        var text = ""
+        while true {
+            let m = try await read(c)
+            guard m.arg1 == local else { continue }
+            switch m.command {
+            case ADB.OKAY:
+                streamRemote = m.arg0
+            case ADB.WRTE:
+                streamRemote = m.arg0
+                text += String(decoding: m.payload, as: UTF8.self)
+                try await write(c, ADB.OKAY, local, m.arg0)
+                if text.contains(marker) {
+                    streamLocal = local
+                    return
+                }
+            case ADB.CLSE:
+                throw ADBFailure(message: "The key helper stopped: \(text.suffix(200))")
+            default:
+                break
+            }
+        }
+    }
+
+    /// Writes one line to the open stream and waits for the write to be taken and for `marker` in the reply.
+    func streamSend(_ line: String, marker: String, timeout: TimeInterval) async throws {
+        await acquire()
+        defer { release() }
+        guard let c = conn, streamLocal != 0, streamRemote != 0 else { throw NetError.closed }
+        c.armDeadline(timeout)
+        defer { c.disarm() }
+        do {
+            try await write(c, ADB.WRTE, streamLocal, streamRemote, Data((line + "\n").utf8))
+            var acked = false
+            var text = ""
+            while !(acked && text.contains(marker)) {
+                let m = try await read(c)
+                guard m.arg1 == streamLocal else { continue }
+                switch m.command {
+                case ADB.OKAY:
+                    acked = true
+                case ADB.WRTE:
+                    text += String(decoding: m.payload, as: UTF8.self)
+                    try await write(c, ADB.OKAY, streamLocal, m.arg0)
+                case ADB.CLSE:
+                    throw NetError.closed
+                default:
+                    break
+                }
+            }
+        } catch {
+            streamLocal = 0
+            conn?.close()
+            conn = nil
+            status = .disconnected
             throw error
         }
     }

@@ -20,3 +20,6 @@ signing/
 
 .DS_Store
 xcuserdata/
+
+# Fire TV helper build output (the dex is embedded in FireTVKeys.swift)
+FireTVHelper/out/

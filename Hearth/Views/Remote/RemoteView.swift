@@ -151,7 +151,7 @@ private struct TVHeader: View {
         }
         .animation(.snappy, value: status)
         .task(id: tv.id) {
-            if !store.tvConnection(tv).isConnected { store.connectTV(tv) }
+            store.connectTV(tv)
         }
     }
 

@@ -23,9 +23,6 @@ struct RootView: View {
             Tab("Home", systemImage: "house.fill", value: AppTab.home) {
                 HomeView()
             }
-            Tab("Rooms", systemImage: "square.grid.2x2.fill", value: AppTab.rooms) {
-                RoomsView()
-            }
             Tab("Remote", systemImage: "av.remote.fill", value: AppTab.remote) {
                 RemoteView()
             }

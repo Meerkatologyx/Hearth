@@ -2,7 +2,7 @@ import SwiftUI
 import Observation
 
 enum AppTab: Hashable {
-    case home, rooms, remote, settings
+    case home, remote, settings
 }
 
 struct Toast: Identifiable, Equatable {
@@ -604,6 +604,7 @@ final class HomeStore {
             do {
                 try await client.connect()
                 await refresh([d])
+                await FireTVKeys.shared.warm(ip)
             } catch {
                 // Status pill already shows the reason.
             }
@@ -628,6 +629,11 @@ final class HomeStore {
             let client = await FireTVHub.shared.client(ip)
             while let next = tvQueues[ip]?.first {
                 tvQueues[ip]?.removeFirst()
+                // Key presses go through the always-running helper (~40 ms) when it's up.
+                if next.hasPrefix("input keyevent ") {
+                    let codes = next.dropFirst("input keyevent ".count).split(separator: " ").compactMap { Int($0) }
+                    if await FireTVKeys.shared.send(ip, codes) { continue }
+                }
                 do {
                     _ = try await client.shell(next, timeout: 8)
                 } catch {

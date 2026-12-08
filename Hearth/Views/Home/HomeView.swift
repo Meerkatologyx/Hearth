@@ -30,21 +30,12 @@ struct HomeView: View {
                         }
                     }
 
-                    ForEach(store.data.rooms) { room in
-                        let devices = store.devices(in: room.id)
-                        if !devices.isEmpty {
-                            VStack(alignment: .leading, spacing: 12) {
-                                SectionHeader(title: room.name, subtitle: roomSummary(devices))
-                                DeviceGrid(devices: devices) { detail = $0 }
-                            }
-                        }
-                    }
-
-                    let unassigned = store.devices(in: nil)
-                    if !unassigned.isEmpty {
+                    // One room: everything is in the bedroom.
+                    let devices = store.data.devices
+                    if !devices.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
-                            SectionHeader(title: "Other", subtitle: "Long-press a tile to pick its room")
-                            DeviceGrid(devices: unassigned) { detail = $0 }
+                            SectionHeader(title: "Bedroom", subtitle: roomSummary(devices))
+                            DeviceGrid(devices: devices) { detail = $0 }
                         }
                     }
                 }
