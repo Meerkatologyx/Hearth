@@ -46,7 +46,7 @@ struct AppsPanel: View {
 
             if let current = store.state(tv).detail {
                 HStack(spacing: 12) {
-                    AppIcon(app: TVCatalog.app(for: current), size: 40)
+                    AppIcon(app: TVCatalog.app(for: current), size: 40, image: store.appIcons[current])
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Now open")
                             .font(.caption)
@@ -70,7 +70,7 @@ struct AppsPanel: View {
                         store.launch(tv, app.package)
                     } label: {
                         VStack(spacing: 6) {
-                            AppIcon(app: app, size: 64)
+                            AppIcon(app: app, size: 64, image: store.appIcons[app.package])
                             Text(app.name)
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(.white)
@@ -86,6 +86,7 @@ struct AppsPanel: View {
                     }
                 }
             }
+            .animation(.easeInOut(duration: 0.35), value: store.appIcons.count)
 
             if !loading && apps.isEmpty && error == nil {
                 Text("No apps yet. Make sure the TV is connected.")
@@ -130,6 +131,8 @@ struct AppsPanel: View {
         do {
             let list = try await store.loadApps(tv)
             withAnimation(.snappy) { apps = list }
+            loading = false
+            await store.loadIcons(tv, list.map { $0.package })
         } catch {
             self.error = "Couldn't load apps: \(error.localizedDescription)"
         }
@@ -140,8 +143,30 @@ struct AppsPanel: View {
 struct AppIcon: View {
     let app: TVApp
     var size: CGFloat = 60
+    /// The real icon from the TV, when Hearth has it.
+    var image: UIImage? = nil
+    var glow = true
 
     var body: some View {
+        if let image {
+            Image(uiImage: image)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(.rect(cornerRadius: size * 0.24))
+                .overlay {
+                    RoundedRectangle(cornerRadius: size * 0.24)
+                        .strokeBorder(.white.opacity(0.18), lineWidth: 1)
+                }
+                .shadow(color: .black.opacity(glow ? 0.35 : 0), radius: 8, y: 4)
+                .transition(.opacity)
+        } else {
+            tile
+        }
+    }
+
+    private var tile: some View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.28)
                 .fill(LinearGradient(colors: [app.color, app.color.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -166,6 +191,6 @@ struct AppIcon: View {
                 .allowsHitTesting(false)
         }
         .clipShape(.rect(cornerRadius: size * 0.28))
-        .shadow(color: app.color.opacity(0.45), radius: 8, y: 4)
+        .shadow(color: app.color.opacity(glow ? 0.45 : 0), radius: 8, y: 4)
     }
 }

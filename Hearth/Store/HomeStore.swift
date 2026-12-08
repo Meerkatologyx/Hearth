@@ -45,6 +45,16 @@ final class HomeStore {
     var tvStatus: [String: ADBStatus] = [:]
     /// Recent Fire TV connection steps per IP, shown in the Remote tab.
     var tvLog: [String: [String]] = [:]
+    /// What the selected Fire TV is playing (from the helper), its artwork, and the player sheet.
+    var nowPlaying: NowPlaying?
+    var nowPlayingArt: UIImage?
+    var showPlayer = false
+    /// Real app icons pulled from the TV, by package.
+    var appIcons: [String: UIImage] = [:]
+    @ObservationIgnored var nowPlayingArtKey: String?
+    @ObservationIgnored var mediaHoldUntil: Date = .distantPast
+    @ObservationIgnored var mediaPolling = false
+    @ObservationIgnored var iconMisses: Set<String> = []
     var switchBotScenes: [SBScene] = []
     var toast: Toast?
     var wallpaperImage: UIImage?
@@ -191,6 +201,7 @@ final class HomeStore {
         // Ask iOS for Local Network access up front and wait for the answer, so the first
         // refresh doesn't fail while the permission prompt is still on screen.
         localNetwork = await LocalNetworkPermission.request(timeout: 15)
+        Task { await pollNowPlaying() }
         await refreshAll(cloud: true)
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(20))
@@ -604,7 +615,7 @@ final class HomeStore {
             do {
                 try await client.connect()
                 await refresh([d])
-                await FireTVKeys.shared.warm(ip)
+                await FireTVHelper.shared.warm(ip)
             } catch {
                 // Status pill already shows the reason.
             }
@@ -613,7 +624,7 @@ final class HomeStore {
 
     /// Queues a shell command for the TV so key presses always arrive in order.
     /// Consecutive key presses are merged into one `input keyevent a b c` call.
-    private func enqueue(_ tv: Device, _ command: String) {
+    func enqueue(_ tv: Device, _ command: String) {
         guard let ip = tvIP(tv) else { return }
         var queue = tvQueues[ip] ?? []
         if command.hasPrefix("input keyevent "), let last = queue.last, last.hasPrefix("input keyevent "),
@@ -632,7 +643,7 @@ final class HomeStore {
                 // Key presses go through the always-running helper (~40 ms) when it's up.
                 if next.hasPrefix("input keyevent ") {
                     let codes = next.dropFirst("input keyevent ".count).split(separator: " ").compactMap { Int($0) }
-                    if await FireTVKeys.shared.send(ip, codes) { continue }
+                    if await FireTVHelper.shared.keys(ip, codes) { continue }
                 }
                 do {
                     _ = try await client.shell(next, timeout: 8)

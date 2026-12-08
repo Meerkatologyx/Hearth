@@ -270,7 +270,8 @@ actor ADBClient {
     }
 
     /// Writes one line to the open stream and waits for the write to be taken and for `marker` in the reply.
-    func streamSend(_ line: String, marker: String, timeout: TimeInterval) async throws {
+    @discardableResult
+    func streamSend(_ line: String, marker: String, timeout: TimeInterval) async throws -> String {
         await acquire()
         defer { release() }
         guard let c = conn, streamLocal != 0, streamRemote != 0 else { throw NetError.closed }
@@ -279,15 +280,22 @@ actor ADBClient {
         do {
             try await write(c, ADB.WRTE, streamLocal, streamRemote, Data((line + "\n").utf8))
             var acked = false
-            var text = ""
-            while !(acked && text.contains(marker)) {
+            // Bytes, decoded at the end, so a character split across two packets stays whole.
+            var bytes = Data()
+            let markerBytes = Data(marker.utf8)
+            // Done once the marker's whole line is in (long replies like artwork span many packets).
+            func finished() -> Bool {
+                guard let r = bytes.range(of: markerBytes) else { return false }
+                return bytes[r.upperBound...].contains(0x0A)
+            }
+            while !(acked && finished()) {
                 let m = try await read(c)
                 guard m.arg1 == streamLocal else { continue }
                 switch m.command {
                 case ADB.OKAY:
                     acked = true
                 case ADB.WRTE:
-                    text += String(decoding: m.payload, as: UTF8.self)
+                    bytes.append(m.payload)
                     try await write(c, ADB.OKAY, streamLocal, m.arg0)
                 case ADB.CLSE:
                     throw NetError.closed
@@ -295,6 +303,7 @@ actor ADBClient {
                     break
                 }
             }
+            return String(decoding: bytes, as: UTF8.self)
         } catch {
             streamLocal = 0
             conn?.close()

@@ -31,6 +31,7 @@ struct RootView: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
+        .modifier(NowPlayingAccessory())
         .overlay(alignment: .top) { ToastView() }
         .task { await store.start() }
         .onChange(of: scenePhase) { _, phase in
