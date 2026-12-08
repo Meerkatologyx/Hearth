@@ -53,6 +53,8 @@ targets:
         NSBonjourServices:
           - _hearth._tcp
           - _bonjour._tcp
+        UIBackgroundModes:
+          - bluetooth-central
         NSPhotoLibraryUsageDescription: Pick a photo to use as your Hearth wallpaper.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

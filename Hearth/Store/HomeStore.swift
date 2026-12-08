@@ -190,6 +190,8 @@ final class HomeStore {
     func update(_ change: (inout HomeData) -> Void) {
         change(&data)
         Persistence.save(data)
+        // Keep Siri's list of accessory and scene names current.
+        HearthShortcuts.updateAppShortcutParameters()
     }
 
     // MARK: - Lifecycle
@@ -197,6 +199,7 @@ final class HomeStore {
     func start() async {
         guard !started else { return }
         started = true
+        HearthShortcuts.updateAppShortcutParameters()
         await TPLinkService.shared.setCredentials(tpEmail, tpPassword)
         // Ask iOS for Local Network access up front and wait for the answer, so the first
         // refresh doesn't fail while the permission prompt is still on screen.
