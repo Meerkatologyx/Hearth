@@ -177,6 +177,20 @@ actor TPAPSession {
 
     // MARK: HTTP
 
+    /// Its own connection pool, apart from KLAP's. Tested on the HS200: once a connection has
+    /// carried a KLAP request (/app/handshake1, which the scan sends first), the switch answers
+    /// everything else on that connection with a bare "200 OK" HTML page.
+    static let http: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.timeoutIntervalForRequest = 8
+        config.timeoutIntervalForResource = 15
+        config.allowsCellularAccess = false
+        config.httpMaximumConnectionsPerHost = 1
+        return URLSession(configuration: config)
+    }()
+
     private static func post(_ host: String, _ path: String, _ body: Data, json: Bool) async throws -> (Data, Int) {
         guard let url = URL(string: "http://\(host)\(path)") else { throw NetError.unreachable }
         var req = URLRequest(url: url)
@@ -184,8 +198,16 @@ actor TPAPSession {
         req.httpBody = body
         req.timeoutInterval = 8
         req.setValue(json ? "application/json" : "application/octet-stream", forHTTPHeaderField: "Content-Type")
-        let (data, response) = try await KlapSession.http.data(for: req)
+        let (data, response) = try await http.data(for: req)
         return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    /// The start of a reply, for error messages.
+    private static func snippet(_ data: Data) -> String {
+        let text = String(decoding: data.prefix(60), as: UTF8.self)
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? "empty" : text
     }
 
     private static func jsonObject(_ data: Data) -> [String: Any]? {
@@ -355,7 +377,7 @@ actor TPAPSession {
         let (data, status) = try await Self.post(host, "/", body, json: true)
         guard let reply = Self.jsonObject(data) else {
             if status == 404 { throw TPAPError.unsupported("no TPAP login on this device") }
-            throw TPAPError.failed("unexpected login reply (HTTP \(status))")
+            throw TPAPError.failed("unexpected login reply (HTTP \(status): \(Self.snippet(data)))")
         }
         let code = Self.intValue(reply["error_code"]) ?? 0
         if code == 0, let result = reply["result"] as? [String: Any] { return result }
