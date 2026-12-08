@@ -64,6 +64,7 @@ enum DeviceSource: Codable, Hashable {
     case switchbotBLE(id: UUID)
     case govee(sku: String, device: String)
     case goveeLAN(ip: String)
+    case goveeBLE(id: UUID)
 
     var brand: String {
         switch self {
@@ -71,7 +72,7 @@ enum DeviceSource: Codable, Hashable {
         case .switchbot(_, _, let ir): return ir ? "SwitchBot IR" : "SwitchBot"
         case .fireTV: return "Fire TV"
         case .switchbotBLE: return "SwitchBot"
-        case .govee, .goveeLAN: return "Govee"
+        case .govee, .goveeLAN, .goveeBLE: return "Govee"
         }
     }
 
@@ -83,6 +84,7 @@ enum DeviceSource: Codable, Hashable {
         case .switchbotBLE: return "Bluetooth"
         case .govee(let sku, _): return "\(sku) · Cloud"
         case .goveeLAN(let ip): return "\(ip) · LAN"
+        case .goveeBLE: return "Bluetooth"
         }
     }
 }
@@ -94,6 +96,8 @@ struct Device: Codable, Identifiable, Hashable {
     var source: DeviceSource
     var roomId: UUID?
     var isFavorite = false
+    /// Hardware address (TP-Link). Lets Hearth find the device again when the router hands out a new IP.
+    var mac: String?
 }
 
 struct Room: Codable, Identifiable, Hashable {
@@ -256,4 +260,5 @@ struct Discovered: Identifiable, Hashable {
     var kind: DeviceKind
     var source: DeviceSource?
     var note: String?
+    var mac: String?
 }

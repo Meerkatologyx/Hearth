@@ -177,10 +177,8 @@ actor KlapSession {
 
     /// Tapo "SMART" request: {"method": ..., "params": ...}
     func smart(_ method: String, _ params: [String: Any]? = nil) async throws -> [String: Any] {
-        var obj: [String: Any] = [
-            "method": method,
-            "request_time_milis": Int(Date().timeIntervalSince1970 * 1000),
-        ]
+        // Same minimal shape the TV launcher uses with the HS200 (verified working).
+        var obj: [String: Any] = ["method": method]
         if let params { obj["params"] = params }
         let raw = try await request(try JSONSerialization.data(withJSONObject: obj))
         guard let resp = try JSONSerialization.jsonObject(with: raw) as? [String: Any] else {

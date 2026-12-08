@@ -49,6 +49,8 @@ final class HomeStore {
     var selectedTab: AppTab = .home
     var isActive = true
     var lastRefresh: Date?
+    /// Whether iOS lets Hearth reach devices on the Wi-Fi (the "Local Network" permission).
+    var localNetwork: LocalNetworkPermission.Answer = .unknown
 
     var tpEmail: String
     var tpPassword: String
@@ -60,6 +62,7 @@ final class HomeStore {
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var tvQueues: [String: [String]] = [:]
     @ObservationIgnored private var draining: Set<String> = []
+    @ObservationIgnored private var lastRelocate: Date = .distantPast
 
     private init() {
         data = Persistence.load()
@@ -178,6 +181,9 @@ final class HomeStore {
         guard !started else { return }
         started = true
         await TPLinkService.shared.setCredentials(tpEmail, tpPassword)
+        // Ask iOS for Local Network access up front and wait for the answer, so the first
+        // refresh doesn't fail while the permission prompt is still on screen.
+        localNetwork = await LocalNetworkPermission.request(timeout: 15)
         await refreshAll(cloud: true)
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(20))
@@ -186,6 +192,10 @@ final class HomeStore {
     }
 
     func refreshAll(cloud: Bool) async {
+        if cloud, started, localNetwork == .denied {
+            // Back from iOS Settings? See if Local Network was turned on.
+            localNetwork = await LocalNetworkPermission.request(timeout: 4)
+        }
         await refresh(data.devices, cloud: cloud)
         if cloud, let sb = switchBot, let scenes = try? await sb.scenes() {
             switchBotScenes = scenes
@@ -194,7 +204,40 @@ final class HomeStore {
     }
 
     func refresh(_ devices: [Device], cloud: Bool = true) async {
-        let results = await DeviceIO.fetchAll(devices, accounts: cloud ? accounts : Accounts())
+        var acc = cloud ? accounts : Accounts()
+        acc.bluetooth = cloud
+        let results = await DeviceIO.fetchAll(devices, accounts: acc)
+        for (id, new) in results { merge(id, new) }
+        await relocateMoved()
+    }
+
+    /// Like the TV launcher: TP-Link devices are remembered by MAC address, so if one stops
+    /// answering at its old IP (the router handed out a new one), sweep the Wi-Fi for it.
+    /// At most once every 90 s.
+    private func relocateMoved() async {
+        let missing = data.devices.filter { d in
+            guard d.mac != nil, case .tplink = d.source else { return false }
+            return states[d.id]?.reachable == false
+        }
+        guard !missing.isEmpty, Date.now.timeIntervalSince(lastRelocate) > 90 else { return }
+        lastRelocate = .now
+        let macs = Set(missing.compactMap(\.mac))
+        let knownIPs = Set(data.devices.compactMap { d -> String? in
+            if case .tplink(let ip, _, _) = d.source, states[d.id]?.reachable != false { return ip }
+            return nil
+        })
+        let moved = await LANScan.findTPLink(macs: macs, skipping: knownIPs)
+        guard !moved.isEmpty else { return }
+        var changed: [Device] = []
+        update { home in
+            for i in home.devices.indices {
+                guard let mac = home.devices[i].mac, let hit = moved[mac],
+                      case .tplink(_, _, let child) = home.devices[i].source else { continue }
+                home.devices[i].source = .tplink(ip: hit.0, proto: hit.1, childId: child)
+                changed.append(home.devices[i])
+            }
+        }
+        let results = await DeviceIO.fetchAll(changed, accounts: Accounts())
         for (id, new) in results { merge(id, new) }
     }
 
@@ -320,7 +363,8 @@ final class HomeStore {
 
     func allOff() {
         Haptics.success()
-        for d in data.devices where [.light, .backlight, .plug, .wallSwitch, .fan, .tv].contains(d.kind) && isOn(d) {
+        // Same rule as the TV launcher: All Off never touches fans.
+        for d in data.devices where [.light, .backlight, .plug, .wallSwitch, .tv].contains(d.kind) && isOn(d) {
             setPower(d, false)
         }
         showToast("All off", symbol: "moon.fill")
@@ -372,10 +416,27 @@ final class HomeStore {
         data.devices.contains { $0.source == source }
     }
 
+    /// A saved TP-Link device with the same MAC (and outlet) as `found`, even if its IP changed.
+    private func sameHardware(_ found: Discovered) -> Int? {
+        guard let mac = found.mac, case .tplink(_, _, let child)? = found.source else { return nil }
+        return data.devices.firstIndex { d in
+            guard d.mac == mac, case .tplink(_, _, let c) = d.source else { return false }
+            return c == child
+        }
+    }
+
     @discardableResult
     func add(_ found: Discovered) -> Device? {
         guard let source = found.source, !contains(source) else { return nil }
+        if let i = sameHardware(found) {
+            // Already saved under an old IP: just point it at the new address.
+            update { $0.devices[i].source = source }
+            let d = data.devices[i]
+            Task { await refresh([d]) }
+            return d
+        }
         var device = Device(name: found.name, kind: found.kind, source: source)
+        device.mac = found.mac
         device.isFavorite = favorites.count < 8
         update { $0.devices.append(device) }
         if found.kind == .tv && data.selectedTV == nil {

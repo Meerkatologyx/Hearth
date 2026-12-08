@@ -15,6 +15,10 @@ struct HomeView: View {
                     StatusChips { category = $0 }
                     ScenesRow(onNew: { editingScene = newScene() }, onEdit: { editingScene = $0 })
 
+                    if store.localNetwork == .denied {
+                        LocalNetworkBanner()
+                    }
+
                     if store.data.devices.isEmpty {
                         EmptyHomeCard { showAdd = true }
                     }
@@ -206,10 +210,13 @@ private struct EmptyHomeCard: View {
                 .symbolEffect(.pulse)
             Text("Let's find your stuff")
                 .font(.title3.weight(.bold))
-            Text("Hearth scans your Wi-Fi for Kasa and Tapo plugs and Fire TVs, and pulls in your SwitchBot devices.")
-                .font(.subheadline)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.white.opacity(0.75))
+            VStack(alignment: .leading, spacing: 10) {
+                SetupStep(n: 1, text: "Tap Add Accessories, then Scan. Your Kasa plugs and Fire TV show up. Tap + on each.")
+                SetupStep(n: 2, text: "Big Light / Fan switches need your Kasa app login. Type it in right there and tap Sign In & Scan Again.")
+                SetupStep(n: 3, text: "Tap Search under Bluetooth for the Sound Machine Bot and the TV backlight (close the Govee app first).")
+                SetupStep(n: 4, text: "Open the Remote tab and choose Allow on the TV.")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button {
                 onAdd()
             } label: {
@@ -256,5 +263,46 @@ struct CategorySheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+}
+
+private struct SetupStep: View {
+    let n: Int
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text("\(n)")
+                .font(.caption.weight(.bold))
+                .frame(width: 24, height: 24)
+                .glassCircle(tint: Color.accentColor.opacity(0.6))
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.85))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Shown when iOS blocks Hearth from the Wi-Fi: nothing local can work until this is on.
+private struct LocalNetworkBanner: View {
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Hearth can't see your Wi-Fi devices", systemImage: "wifi.exclamationmark")
+                .font(.headline)
+            Text("iOS is blocking Local Network access. Turn it on and your plugs, switches and TV will show up.")
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.8))
+            Button("Open Settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+            }
+            .buttonStyle(.glassProminent)
+        }
+        .foregroundStyle(.white)
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(26, tint: Color.red.opacity(0.25))
     }
 }

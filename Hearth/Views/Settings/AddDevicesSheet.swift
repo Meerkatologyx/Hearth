@@ -5,6 +5,7 @@ import Observation
 @Observable
 final class NetworkScanner {
     var found: [Discovered] = []
+    var loginNeeded = 0
     var scanning = false
     var progress: Double = 0
     var message: String?
@@ -24,12 +25,18 @@ final class NetworkScanner {
         message = nil
         progress = 0
         found = []
+        loginNeeded = 0
+        if await LocalNetworkPermission.request(timeout: 15) == .denied {
+            scanning = false
+            message = "iOS is blocking Hearth from your Wi-Fi. Open Settings → Hearth and turn on Local Network, then scan again."
+            return
+        }
         var done = 0
         let total = Double(hosts.count)
 
         await withTaskGroup(of: [Discovered].self) { group in
             var iterator = hosts.makeIterator()
-            for _ in 0..<48 {
+            for _ in 0..<32 {
                 if let host = iterator.next() {
                     group.addTask { await Self.probe(host) }
                 }
@@ -37,8 +44,10 @@ final class NetworkScanner {
             while let result = await group.next() {
                 done += 1
                 progress = Double(done) / total
-                if !result.isEmpty {
-                    withAnimation(.snappy) { found.append(contentsOf: result) }
+                let usable = result.filter { $0.source != nil }
+                loginNeeded += result.count - usable.count
+                if !usable.isEmpty {
+                    withAnimation(.snappy) { found.append(contentsOf: usable) }
                 }
                 if let host = iterator.next() {
                     group.addTask { await Self.probe(host) }
@@ -52,9 +61,10 @@ final class NetworkScanner {
     }
 
     nonisolated static func probe(_ host: String) async -> [Discovered] {
-        async let kasa = TCPConnection.probe(host: host, port: 9999)
-        async let http = TCPConnection.probe(host: host, port: 80)
-        async let adb = TCPConnection.probe(host: host, port: 5555)
+        // Generous waits, retried once: switches on power-saving 2.4 GHz Wi-Fi can take ~2.5 s to answer.
+        async let kasa = LANScan.open(host, 9999)
+        async let http = LANScan.open(host, 80)
+        async let adb = LANScan.open(host, 5555)
         let (hasKasa, hasHTTP, hasADB) = await (kasa, http, adb)
 
         var out: [Discovered] = []
@@ -99,8 +109,9 @@ final class NetworkScanner {
                     id: "tp|\(host)|\(child.id)",
                     name: child.name,
                     subtitle: "\(brand) \(info.model) outlet · \(host)",
-                    kind: .plug,
-                    source: .tplink(ip: host, proto: proto, childId: child.id)
+                    kind: child.name.localizedCaseInsensitiveContains("fan") ? .fan : .plug,
+                    source: .tplink(ip: host, proto: proto, childId: child.id),
+                    mac: info.mac
                 )
             }
         }
@@ -108,8 +119,10 @@ final class NetworkScanner {
             id: "tp|\(host)",
             name: info.name,
             subtitle: "\(brand) \(info.model) · \(host)",
-            kind: info.kind,
-            source: .tplink(ip: host, proto: proto, childId: nil)
+            // Like the TV launcher: anything named "fan" is treated as a fan.
+            kind: info.name.localizedCaseInsensitiveContains("fan") ? .fan : info.kind,
+            source: .tplink(ip: host, proto: proto, childId: nil),
+            mac: info.mac
         )]
     }
 }
@@ -128,6 +141,8 @@ struct AddDevicesSheet: View {
     @State private var goveeFound: [Discovered] = []
     @State private var goveeError: String?
     @State private var loadingGovee = false
+    @State private var tpEmail = ""
+    @State private var tpPassword = ""
 
     var body: some View {
         NavigationStack {
@@ -171,7 +186,11 @@ struct AddDevicesSheet: View {
                         FoundRow(item: item)
                     }
                 } footer: {
-                    Text("Fire TV needs ADB Debugging turned on (Settings → My Fire TV → Developer Options).")
+                    Text("Finds Kasa plugs and switches, Tapo, and your Fire TV. Takes about 20 seconds. Fire TV needs ADB Debugging on (Settings → My Fire TV → Developer Options).")
+                }
+
+                if scanner.loginNeeded > 0 || store.tpEmail.isEmpty {
+                    tpLoginSection
                 }
 
                 Section {
@@ -240,7 +259,7 @@ struct AddDevicesSheet: View {
 
                 Section {
                     HStack {
-                        Label(bleScanning ? "Looking for Bots…" : "SwitchBot Bots nearby", systemImage: "dot.radiowaves.left.and.right")
+                        Label(bleScanning ? "Searching…" : "SwitchBot Bot & Govee backlight", systemImage: "dot.radiowaves.left.and.right")
                             .symbolEffect(.variableColor.iterative, isActive: bleScanning)
                         Spacer()
                         if bleScanning {
@@ -261,7 +280,7 @@ struct AddDevicesSheet: View {
                 } header: {
                     Text("Bluetooth")
                 } footer: {
-                    Text("Works without a SwitchBot Hub. Your iPhone needs to be within Bluetooth range of the Bot to press it.")
+                    Text("No hub needed. Your iPhone talks to them directly, so it has to be within Bluetooth range. Close the Govee Home app first: the backlight only takes one connection at a time.")
                 }
 
                 Section {
@@ -308,23 +327,73 @@ struct AddDevicesSheet: View {
         bleError = nil
         defer { bleScanning = false }
         do {
-            let bots = try await SwitchBotBLE.shared.scanForBots(seconds: 6)
-            withAnimation(.snappy) {
-                bleFound = bots.enumerated().map { index, bot in
-                    var detail = "Bluetooth · signal \(bot.rssi) dBm"
-                    if let b = bot.battery { detail += " · battery \(b)%" }
-                    return Discovered(
-                        id: "ble|\(bot.id.uuidString)",
-                        name: bots.count > 1 ? "SwitchBot Bot \(index + 1)" : "SwitchBot Bot",
-                        subtitle: detail,
-                        kind: .bot,
-                        source: .switchbotBLE(id: bot.id)
-                    )
-                }
+            async let botScan = SwitchBotBLE.shared.scanForBots(seconds: 6)
+            async let lightScan = GoveeBLE.shared.scan(seconds: 6)
+            let bots = try await botScan
+            let lights = (try? await lightScan) ?? []
+            var items: [Discovered] = []
+            for (index, bot) in bots.enumerated() {
+                var detail = "Bluetooth · signal \(bot.rssi) dBm"
+                if let b = bot.battery { detail += " · battery \(b)%" }
+                items.append(Discovered(
+                    id: "ble|\(bot.id.uuidString)",
+                    name: bots.count > 1 ? "SwitchBot Bot \(index + 1)" : "SwitchBot Bot",
+                    subtitle: detail,
+                    kind: .bot,
+                    source: .switchbotBLE(id: bot.id)
+                ))
             }
-            if bots.isEmpty { bleError = "No Bots found. Move closer to it and search again." }
+            for light in lights {
+                let model = light.model ?? ""
+                let isTV = GoveeAPI.kind(sku: model, name: light.name) == .backlight
+                items.append(Discovered(
+                    id: "goveeble|\(light.id.uuidString)",
+                    name: isTV ? "TV Backlight" : "Govee \(model.isEmpty ? "Light" : model)",
+                    subtitle: "\(light.name) · signal \(light.rssi) dBm",
+                    kind: isTV ? .backlight : .light,
+                    source: .goveeBLE(id: light.id)
+                ))
+            }
+            withAnimation(.snappy) { bleFound = items }
+            if bleFound.isEmpty { bleError = "Nothing found. Move closer, close the Govee Home app (the light only takes one connection), and search again." }
         } catch {
             bleError = error.localizedDescription
+        }
+    }
+
+    /// Kasa HS200 switches (newer firmware) only answer to your TP-Link account login.
+    private var tpLoginSection: some View {
+        Section {
+            if scanner.loginNeeded > 0 {
+                Label("\(scanner.loginNeeded) TP-Link \(scanner.loginNeeded == 1 ? "device needs" : "devices need") your login", systemImage: "lock.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.orange)
+            }
+            TextField("TP-Link / Kasa email", text: $tpEmail)
+                .textContentType(.username)
+                .keyboardType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            SecureField("Password", text: $tpPassword)
+                .textContentType(.password)
+            Button {
+                store.saveTPLink(email: tpEmail, password: tpPassword)
+                Task {
+                    await TPLinkService.shared.setCredentials(store.tpEmail, store.tpPassword)
+                    await scanner.scan()
+                }
+            } label: {
+                Label("Sign In & Scan Again", systemImage: "arrow.clockwise")
+            }
+            .disabled(tpEmail.isEmpty || tpPassword.isEmpty || scanner.scanning)
+        } header: {
+            Text("Kasa switches")
+        } footer: {
+            Text("Your Big Light / Fan switches (HS200) need the same email and password you use in the Kasa app. It stays in this iPhone's Keychain and is only used to talk to the switches on your Wi-Fi. Plugs like the HS103 don't need it.")
+        }
+        .onAppear {
+            if tpEmail.isEmpty { tpEmail = store.tpEmail }
+            if tpPassword.isEmpty { tpPassword = store.tpPassword }
         }
     }
 

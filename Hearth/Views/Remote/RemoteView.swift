@@ -78,6 +78,7 @@ private struct TVHeader: View {
     var body: some View {
         let status = store.tvConnection(tv)
         let state = store.state(tv)
+        VStack(spacing: 10) {
         HStack(spacing: 14) {
             IconBadge(symbol: "tv.fill", tint: DeviceKind.tv.tint, active: state.isOn == true, size: 48)
             VStack(alignment: .leading, spacing: 3) {
@@ -116,20 +117,41 @@ private struct TVHeader: View {
         .foregroundStyle(.white)
         .padding(14)
         .glassCard(28)
-        .overlay(alignment: .bottom) {
-            if status == .awaitingApproval {
-                Text("On the TV, select “Allow” and tick “Always allow from this computer”.")
+            if let help = helpText(status) {
+                Text(help)
                     .font(.caption)
-                    .multilineTextAlignment(.center)
-                    .padding(10)
-                    .glassCard(16, tint: .orange.opacity(0.4))
-                    .offset(y: 54)
-                    .transition(.opacity)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .glassCard(18, tint: (status == .awaitingApproval ? Color.orange : Color.red).opacity(0.3))
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.bottom, status == .awaitingApproval ? 50 : 0)
+        .animation(.snappy, value: status)
         .task(id: tv.id) {
             if !store.tvConnection(tv).isConnected { store.connectTV(tv) }
+        }
+    }
+
+    /// What to do next. Based on the Fire TV notes: ADB debugging switches itself off after some
+    /// restarts, and the Allow prompt sometimes only shows from the Home screen.
+    private func helpText(_ s: ADBStatus) -> String? {
+        switch s {
+        case .awaitingApproval:
+            return "On the TV, select Allow and tick “Always allow from this computer”. No prompt? Press Home on the TV remote, then tap Connect again."
+        case .failed(let reason):
+            if reason.contains("ADB debugging is off") {
+                return "The Fire TV turns ADB debugging off by itself after some restarts. On the TV: Settings → My Fire TV → Developer Options → ADB Debugging → On. Then tap Connect."
+            }
+            if reason.contains("Local Network") {
+                return "iPhone Settings → Hearth → turn on Local Network. Then come back and tap Connect."
+            }
+            if reason.contains("Not approved") {
+                return "The Allow prompt never got answered. Press Home on the TV remote, tap Connect, and watch the TV. Still nothing? Turn ADB Debugging off and on in Developer Options."
+            }
+            return "Make sure the TV is on and your iPhone is on the same Wi-Fi. If the TV's IP changed, remove it and add it again. (Trying \(tv.source.address))"
+        default:
+            return nil
         }
     }
 

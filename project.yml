@@ -49,7 +49,10 @@ targets:
           - UIInterfaceOrientationPortrait
         UIUserInterfaceStyle: Dark
         NSLocalNetworkUsageDescription: Hearth talks directly to your smart plugs, switches and Fire TV on your Wi-Fi.
-        NSBluetoothAlwaysUsageDescription: Hearth presses your SwitchBot Bot directly over Bluetooth.
+        NSBluetoothAlwaysUsageDescription: Hearth controls your SwitchBot Bot and Govee TV backlight directly over Bluetooth.
+        NSBonjourServices:
+          - _hearth._tcp
+          - _bonjour._tcp
         NSPhotoLibraryUsageDescription: Pick a photo to use as your Hearth wallpaper.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

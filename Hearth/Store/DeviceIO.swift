@@ -4,6 +4,8 @@ import Foundation
 struct Accounts: Sendable {
     var switchBot: SwitchBotAPI?
     var govee: GoveeAPI?
+    /// Read Bluetooth lights too (only on full refreshes: holding the connection blocks the Govee app).
+    var bluetooth = false
 }
 
 /// Talks to devices. Everything here is nonisolated so refreshes run in parallel off the main actor.
@@ -19,6 +21,8 @@ enum DeviceIO {
                 if accounts.switchBot != nil && !infrared { others.append(d) }
             case .govee:
                 if accounts.govee != nil { others.append(d) }
+            case .goveeBLE:
+                if accounts.bluetooth { others.append(d) }
             case .fireTV:
                 others.append(d)
             case .switchbotBLE, .goveeLAN:
@@ -85,6 +89,14 @@ enum DeviceIO {
             } catch {
                 return [(d.id, DeviceState(reachable: false))]
             }
+        case .goveeBLE(let id):
+            do {
+                var s = DeviceState()
+                s.isOn = try await GoveeBLE.shared.run(id, power: nil)
+                return [(d.id, s)]
+            } catch {
+                return [(d.id, DeviceState(reachable: false))]
+            }
         case .tplink, .switchbotBLE, .goveeLAN:
             return []
         }
@@ -117,6 +129,8 @@ enum DeviceIO {
             try await gv.setPower(sku: sku, device: device, on: on)
         case .goveeLAN(let ip):
             try await GoveeLAN.setPower(ip, on: on)
+        case .goveeBLE(let id):
+            _ = try await GoveeBLE.shared.run(id, power: on)
         case .fireTV(let ip):
             let client = await FireTVHub.shared.client(ip)
             _ = try await client.shell("input keyevent \(on ? FireKey.wakeUp.rawValue : FireKey.sleep.rawValue)", timeout: 8)
@@ -137,7 +151,7 @@ enum DeviceIO {
             try await gv.setBrightness(sku: sku, device: device, value)
         case .goveeLAN(let ip):
             try await GoveeLAN.setBrightness(ip, value)
-        case .fireTV, .switchbotBLE:
+        case .fireTV, .switchbotBLE, .goveeBLE:
             break
         }
     }

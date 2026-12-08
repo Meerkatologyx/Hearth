@@ -22,6 +22,7 @@ struct TPInfo {
     var brightness: Int?
     var kind: DeviceKind
     var children: [TPChild]
+    var mac: String? = nil
 }
 
 enum KlapProbe {
@@ -143,6 +144,7 @@ enum TPParse {
         let alias = sys["alias"] as? String ?? "Kasa Device"
         let model = sys["model"] as? String ?? ""
         let deviceId = sys["deviceId"] as? String ?? ""
+        let mac = TPParse.normalizeMAC(sys["mac"] as? String ?? sys["mic_mac"] as? String)
 
         if let light = sys["light_state"] as? [String: Any] {
             let on = (light["on_off"] as? Int ?? 0) == 1
@@ -150,7 +152,7 @@ enum TPParse {
             if !on, let dft = light["dft_on_state"] as? [String: Any] {
                 brightness = dft["brightness"] as? Int ?? brightness
             }
-            return TPInfo(name: alias, model: model, isOn: on, brightness: brightness, kind: .light, children: [])
+            return TPInfo(name: alias, model: model, isOn: on, brightness: brightness, kind: .light, children: [], mac: mac)
         }
 
         let on = (sys["relay_state"] as? Int ?? 0) == 1
@@ -169,7 +171,20 @@ enum TPParse {
                 ))
             }
         }
-        return TPInfo(name: alias, model: model, isOn: on, brightness: brightness, kind: isSwitch ? .wallSwitch : .plug, children: children)
+        return TPInfo(name: alias, model: model, isOn: on, brightness: brightness, kind: isSwitch ? .wallSwitch : .plug, children: children, mac: mac)
+    }
+
+    /// "b0-19-21-9e-19-52" or "B019219E1952" → "B0:19:21:9E:19:52".
+    static func normalizeMAC(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let hex = raw.uppercased().filter { $0.isHexDigit }
+        guard hex.count == 12 else { return nil }
+        var out = ""
+        for (i, c) in hex.enumerated() {
+            if i > 0, i % 2 == 0 { out.append(":") }
+            out.append(c)
+        }
+        return out
     }
 
     static func decodeNickname(_ raw: String?) -> String? {
@@ -196,7 +211,8 @@ enum TPParse {
             isOn: r["device_on"] as? Bool ?? false,
             brightness: r["brightness"] as? Int,
             kind: kind,
-            children: []
+            children: [],
+            mac: normalizeMAC(r["mac"] as? String)
         )
     }
 

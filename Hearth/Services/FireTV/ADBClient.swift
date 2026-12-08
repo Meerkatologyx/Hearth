@@ -238,22 +238,29 @@ actor ADBClient {
     }
 
     private static func describe(_ error: Error) -> String {
+        if error.isLocalNetworkDenied { return "Turn on Local Network for Hearth in iOS Settings" }
         if let net = error as? NetError {
             switch net {
-            case .timeout: return "TV didn't answer"
+            case .timeout: return "TV didn't answer (asleep or wrong IP?)"
             case .unreachable: return "TV not found on Wi-Fi"
             default: return "Connection lost"
             }
         }
         if let nw = error as? NWError {
             if case .posix(let code) = nw {
-                if code == .ECONNREFUSED { return "ADB debugging is off on the TV" }
-                if code == .ECONNRESET { return "TV closed the connection" }
+                switch code {
+                case .ECONNREFUSED: return "ADB debugging is off on the TV"
+                case .ECONNRESET: return "TV closed the connection"
+                case .ETIMEDOUT: return "TV didn't answer (asleep or wrong IP?)"
+                case .EHOSTUNREACH, .EHOSTDOWN: return "Nothing at this IP"
+                case .ENETUNREACH, .ENETDOWN: return "iPhone isn't on Wi-Fi"
+                default: break
+                }
             }
-            return "TV not reachable"
+            return "TV not reachable (\(error.shortNetworkDescription))"
         }
         if error is ADBKeyError { return error.localizedDescription }
-        return "TV not reachable"
+        return "TV not reachable (\(error.localizedDescription))"
     }
 }
 

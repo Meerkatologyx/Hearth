@@ -27,6 +27,44 @@ private final class OnceFlag: @unchecked Sendable {
     }
 }
 
+private final class WaitBox: @unchecked Sendable {
+    var error: NWError?
+}
+
+extension Error {
+    /// True when iOS blocked the connection because Local Network access is off for Hearth.
+    var isLocalNetworkDenied: Bool {
+        if let nw = self as? NWError {
+            if case .dns(let code) = nw, code == -65570 { return true } // kDNSServiceErr_PolicyDenied
+            let text = String(describing: nw)
+            return text.contains("PolicyDenied") || text.contains("-65570")
+        }
+        return false
+    }
+
+    /// A short, human description for status pills and the connection check.
+    var shortNetworkDescription: String {
+        if isLocalNetworkDenied { return "Local Network access is off for Hearth" }
+        if let net = self as? NetError {
+            switch net {
+            case .timeout: return "No answer"
+            default: return net.localizedDescription
+            }
+        }
+        if let nw = self as? NWError, case .posix(let code) = nw {
+            switch code {
+            case .ECONNREFUSED: return "Refused (port closed)"
+            case .ETIMEDOUT: return "No answer"
+            case .EHOSTUNREACH, .EHOSTDOWN: return "Nothing at this address"
+            case .ENETUNREACH, .ENETDOWN: return "Not on Wi-Fi"
+            case .ECONNRESET: return "Connection reset"
+            default: return "Network error \(code.rawValue)"
+            }
+        }
+        return localizedDescription
+    }
+}
+
 /// Minimal async wrapper around a raw TCP NWConnection.
 final class TCPConnection: @unchecked Sendable {
     private let connection: NWConnection
@@ -48,6 +86,7 @@ final class TCPConnection: @unchecked Sendable {
 
     func open(timeout: TimeInterval) async throws {
         let once = OnceFlag()
+        let lastWait = WaitBox()
         let conn = connection
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             conn.stateUpdateHandler = { state in
@@ -57,9 +96,16 @@ final class TCPConnection: @unchecked Sendable {
                 case .failed(let error):
                     if once.fire() { cont.resume(throwing: error) }
                 case .waiting(let error):
-                    if once.fire() {
-                        conn.cancel()
-                        cont.resume(throwing: error)
+                    // "Connection refused" is a real answer (nothing listening): fail now.
+                    // Anything else (iOS still asking about Local Network access, Wi-Fi settling,
+                    // a slow power-saving device) can clear up, so keep waiting until the deadline.
+                    if case .posix(let code) = error, code == .ECONNREFUSED {
+                        if once.fire() {
+                            conn.cancel()
+                            cont.resume(throwing: error)
+                        }
+                    } else {
+                        lastWait.error = error
                     }
                 case .cancelled:
                     if once.fire() { cont.resume(throwing: NetError.closed) }
@@ -71,7 +117,7 @@ final class TCPConnection: @unchecked Sendable {
             queue.asyncAfter(deadline: .now() + timeout) {
                 if once.fire() {
                     conn.cancel()
-                    cont.resume(throwing: NetError.timeout)
+                    cont.resume(throwing: lastWait.error ?? NetError.timeout)
                 }
             }
         }
