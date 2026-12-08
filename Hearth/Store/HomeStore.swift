@@ -43,6 +43,8 @@ final class HomeStore {
     var data: HomeData
     var states: [UUID: DeviceState] = [:]
     var tvStatus: [String: ADBStatus] = [:]
+    /// Recent Fire TV connection steps per IP, shown in the Remote tab.
+    var tvLog: [String: [String]] = [:]
     var switchBotScenes: [SBScene] = []
     var toast: Toast?
     var wallpaperImage: UIImage?
@@ -125,6 +127,11 @@ final class HomeStore {
     func tvConnection(_ d: Device) -> ADBStatus {
         guard let ip = tvIP(d) else { return .disconnected }
         return tvStatus[ip] ?? .disconnected
+    }
+
+    func tvSteps(_ d: Device) -> [String] {
+        guard let ip = tvIP(d) else { return [] }
+        return tvLog[ip] ?? []
     }
 
     func statusText(_ d: Device) -> String {

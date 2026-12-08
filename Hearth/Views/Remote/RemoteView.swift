@@ -126,6 +126,28 @@ private struct TVHeader: View {
                     .glassCard(18, tint: (status == .awaitingApproval ? Color.orange : Color.red).opacity(0.3))
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
+            let steps = store.tvSteps(tv)
+            if !status.isConnected, !steps.isEmpty {
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(steps.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.white.opacity(0.8))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .textSelection(.enabled)
+                    .padding(.top, 6)
+                } label: {
+                    Label("Connection details", systemImage: "list.bullet.rectangle")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                }
+                .tint(.white)
+                .padding(12)
+                .glassCard(18)
+            }
         }
         .animation(.snappy, value: status)
         .task(id: tv.id) {
@@ -138,7 +160,7 @@ private struct TVHeader: View {
     private func helpText(_ s: ADBStatus) -> String? {
         switch s {
         case .awaitingApproval:
-            return "On the TV, select Allow and tick “Always allow from this computer”. No prompt? Press Home on the TV remote, then tap Connect again."
+            return "Look at the TV now: select Allow and tick “Always allow from this computer” (you have 90 seconds). The TV has to be on with the picture showing. No prompt? Press Home on the TV remote and wait a few seconds. Still nothing: Developer Options → ADB Debugging off, then on, then tap Connect."
         case .failed(let reason):
             if reason.contains("ADB debugging is off") {
                 return "The Fire TV turns ADB debugging off by itself after some restarts. On the TV: Settings → My Fire TV → Developer Options → ADB Debugging → On. Then tap Connect."
@@ -147,7 +169,7 @@ private struct TVHeader: View {
                 return "iPhone Settings → Hearth → turn on Local Network. Then come back and tap Connect."
             }
             if reason.contains("Not approved") {
-                return "The Allow prompt never got answered. Press Home on the TV remote, tap Connect, and watch the TV. Still nothing? Turn ADB Debugging off and on in Developer Options."
+                return "The Allow prompt never got answered. Turn the TV on (picture showing), press Home on the TV remote, tap Connect, and watch the TV. Still nothing? Turn ADB Debugging off and on in Developer Options."
             }
             return "Make sure the TV is on and your iPhone is on the same Wi-Fi. If the TV's IP changed, remove it and add it again. (Trying \(tv.source.address))"
         default:

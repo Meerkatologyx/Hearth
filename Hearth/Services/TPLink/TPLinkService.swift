@@ -7,6 +7,13 @@ enum TPProtocol: String, Codable, Hashable {
     case klapIOT
     /// Tapo SMART JSON over KLAP.
     case klapSmart
+    /// SMART JSON over TPAP (newest firmware, e.g. HS200 fw 1.4.0).
+    case tpapSmart
+    /// Kasa IOT JSON over TPAP.
+    case tpapIOT
+
+    var usesSmartJSON: Bool { self == .klapSmart || self == .tpapSmart }
+    var usesTPAP: Bool { self == .tpapSmart || self == .tpapIOT }
 }
 
 struct TPChild: Hashable {
@@ -27,14 +34,25 @@ struct TPInfo {
 
 enum KlapProbe {
     case notKlap
-    case needsLogin
+    /// The device wants the TP-Link login (with why, when known).
+    case needsLogin(String?)
     case ok(TPProtocol)
 }
+
+/// What KLAP and TPAP sessions have in common: they carry SMART or IOT JSON.
+protocol TPTransport: Actor {
+    func smart(_ method: String, _ params: [String: Any]?) async throws -> [String: Any]
+    func iot(_ json: [String: Any]) async throws -> [String: Any]
+}
+
+extension KlapSession: TPTransport {}
+extension TPAPSession: TPTransport {}
 
 actor TPLinkService {
     static let shared = TPLinkService()
 
     private var sessions: [String: KlapSession] = [:]
+    private var tpapSessions: [String: TPAPSession] = [:]
     private var username = ""
     private var password = ""
 
@@ -43,6 +61,13 @@ actor TPLinkService {
         username = user
         password = pass
         sessions = [:]
+        tpapSessions = [:]
+    }
+
+    /// The user tapped Sign In again: switches that turned the password down get one more try.
+    func retryLogins() {
+        TPAPLoginGuard.shared.forgetRejections()
+        tpapSessions = [:]
     }
 
     private func session(_ host: String) -> KlapSession {
@@ -52,9 +77,20 @@ actor TPLinkService {
         return s
     }
 
+    private func tpap(_ host: String) -> TPAPSession {
+        if let s = tpapSessions[host] { return s }
+        let s = TPAPSession(host: host, email: username, password: password)
+        tpapSessions[host] = s
+        return s
+    }
+
+    private func transport(_ host: String, _ proto: TPProtocol) -> any TPTransport {
+        proto.usesTPAP ? tpap(host) : session(host)
+    }
+
     /// Used by the network scan to tell what kind of TP-Link device is on port 80.
     func probeKlap(_ host: String) async -> KlapProbe {
-        guard await KlapSession.looksLikeKlap(host) else { return .notKlap }
+        guard await KlapSession.looksLikeKlap(host) else { return await probeTPAP(host) }
         let s = KlapSession(host: host, username: username, password: password)
         do {
             try await s.ensureReady()
@@ -69,67 +105,89 @@ actor TPLinkService {
             }
             return await s.variant == .v1 ? .ok(.klapIOT) : .ok(.klapSmart)
         } catch KlapError.badCredentials {
-            return .needsLogin
+            return .needsLogin(nil)
         } catch {
             return .notKlap
         }
+    }
+
+    private func probeTPAP(_ host: String) async -> KlapProbe {
+        guard await TPAPSession.looksLikeTPAP(host) else { return .notKlap }
+        let s = tpap(host)
+        do {
+            try await s.ensureReady()
+        } catch let error as TPAPError where error.isLoginProblem {
+            return .needsLogin(error.errorDescription)
+        } catch {
+            return .needsLogin(error.localizedDescription)
+        }
+        if let r = try? await s.smart("get_device_info"), r["device_on"] != nil || r["model"] != nil {
+            return .ok(.tpapSmart)
+        }
+        if let raw = try? await s.iot(TPParse.sysinfoQuery), (try? TPParse.iot(raw)) != nil {
+            return .ok(.tpapIOT)
+        }
+        return .ok(.tpapSmart)
     }
 
     /// Hosts that are real bulbs (they need the lighting-service commands, not relay commands).
     private var bulbs: Set<String> = []
 
     func info(host: String, proto: TPProtocol) async throws -> TPInfo {
-        switch proto {
-        case .legacy:
+        if proto == .legacy {
             let info = try TPParse.iot(await KasaLegacy.request(host, TPParse.sysinfoQuery))
             if info.kind == .light { bulbs.insert(host) }
             return info
-        case .klapIOT:
-            let info = try TPParse.iot(await session(host).iot(TPParse.sysinfoQuery))
-            if info.kind == .light { bulbs.insert(host) }
-            return info
-        case .klapSmart:
-            let s = session(host)
-            var info = TPParse.smart(try await s.smart("get_device_info"))
+        }
+        let t = transport(host, proto)
+        if proto.usesSmartJSON {
+            var info = TPParse.smart(try await t.smart("get_device_info", nil))
             if TPParse.isTapoStrip(info.model),
-               let list = try? await s.smart("get_child_device_list") {
+               let list = try? await t.smart("get_child_device_list", nil) {
                 info.children = TPParse.smartChildren(list)
             }
             return info
         }
+        let info = try TPParse.iot(await t.iot(TPParse.sysinfoQuery))
+        if info.kind == .light { bulbs.insert(host) }
+        return info
     }
 
     func setPower(host: String, proto: TPProtocol, childId: String?, on: Bool, isLight _: Bool) async throws {
         let isLight = bulbs.contains(host)
-        switch proto {
-        case .legacy:
+        if proto == .legacy {
             _ = try await KasaLegacy.request(host, TPParse.iotPower(on: on, childId: childId, isLight: isLight))
-        case .klapIOT:
-            _ = try await session(host).iot(TPParse.iotPower(on: on, childId: childId, isLight: isLight))
-        case .klapSmart:
-            let s = session(host)
+            return
+        }
+        let t = transport(host, proto)
+        if proto.usesSmartJSON {
             if let childId {
                 let inner: [String: Any] = ["method": "set_device_info", "params": ["device_on": on]]
-                _ = try await s.smart("control_child", ["device_id": childId, "requestData": inner])
+                _ = try await t.smart("control_child", ["device_id": childId, "requestData": inner])
             } else {
-                _ = try await s.smart("set_device_info", ["device_on": on])
+                _ = try await t.smart("set_device_info", ["device_on": on])
             }
+        } else {
+            _ = try await t.iot(TPParse.iotPower(on: on, childId: childId, isLight: isLight))
         }
     }
 
     func setBrightness(host: String, proto: TPProtocol, brightness: Int, isLight _: Bool) async throws {
         let isLight = bulbs.contains(host)
         let b = min(100, max(1, brightness))
-        switch proto {
-        case .legacy:
+        if proto == .legacy {
             _ = try await KasaLegacy.request(host, TPParse.iotBrightness(b, isLight: isLight))
-        case .klapIOT:
-            _ = try await session(host).iot(TPParse.iotBrightness(b, isLight: isLight))
-        case .klapSmart:
-            _ = try await session(host).smart("set_device_info", ["brightness": b, "device_on": true])
+            return
+        }
+        let t = transport(host, proto)
+        if proto.usesSmartJSON {
+            _ = try await t.smart("set_device_info", ["brightness": b, "device_on": true])
+        } else {
+            _ = try await t.iot(TPParse.iotBrightness(b, isLight: isLight))
         }
     }
 }
+
 
 enum TPParse {
     static var sysinfoQuery: [String: Any] {

@@ -21,6 +21,12 @@ enum ADBStatus: Equatable, Sendable {
     var isConnected: Bool { self == .connected }
 }
 
+/// A Fire TV error with a message meant for people (shown in toasts).
+struct ADBFailure: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
 private enum ADB {
     static let CNXN: UInt32 = 0x4E58_4E43
     static let AUTH: UInt32 = 0x4854_5541
@@ -46,10 +52,14 @@ actor ADBClient {
     private var locked = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private let onStatus: @Sendable (ADBStatus) -> Void
+    private let onLog: @Sendable (String) -> Void
 
     private(set) var status: ADBStatus = .disconnected {
         didSet { if status != oldValue { onStatus(status) } }
     }
+
+    /// One line in the Remote tab's "Connection details".
+    private func note(_ line: String) { onLog(line) }
 
     private struct Message {
         let command: UInt32
@@ -58,10 +68,13 @@ actor ADBClient {
         let payload: Data
     }
 
-    init(host: String, port: UInt16 = 5555, onStatus: @escaping @Sendable (ADBStatus) -> Void) {
+    init(host: String, port: UInt16 = 5555,
+         onStatus: @escaping @Sendable (ADBStatus) -> Void,
+         onLog: @escaping @Sendable (String) -> Void = { _ in }) {
         self.host = host
         self.port = port
         self.onStatus = onStatus
+        self.onLog = onLog
     }
 
     // MARK: Serialisation (one stream at a time)
@@ -89,7 +102,23 @@ actor ADBClient {
     func connect() async throws {
         await acquire()
         defer { release() }
-        try await connectLocked()
+        do {
+            try await connectLocked()
+        } catch {
+            throw friendly(error)
+        }
+    }
+
+    /// The status pill's reason if there is one, else a readable version of the error.
+    private func friendly(_ error: Error) -> Error {
+        if error is ADBFailure { return error }
+        if case .failed(let reason) = status {
+            if reason.hasPrefix("Not approved") {
+                return ADBFailure(message: "The TV hasn't allowed Hearth yet. Open the Remote tab and follow the steps there.")
+            }
+            return ADBFailure(message: reason)
+        }
+        return ADBFailure(message: Self.describe(error))
     }
 
     func disconnect() {
@@ -123,9 +152,10 @@ actor ADBClient {
         } catch {
             conn?.close()
             conn = nil
-            if case .failed = status { throw error }
-            if case .awaitingApproval = status { throw error }
-            // The socket was probably stale (TV slept, Wi-Fi blip). Reconnect once.
+            if case .failed = status { throw friendly(error) }
+            if case .awaitingApproval = status { throw friendly(error) }
+            // The socket was probably stale (TV slept, Wi-Fi blip, Hearth was in the background). Reconnect once.
+            note("Connection went stale (\(error.shortNetworkDescription)), reconnecting")
             status = .disconnected
             do {
                 try await connectLocked()
@@ -134,7 +164,7 @@ actor ADBClient {
                 conn?.close()
                 conn = nil
                 if case .connected = status { status = .failed(Self.describe(error)) }
-                throw error
+                throw friendly(error)
             }
         }
     }
@@ -146,7 +176,9 @@ actor ADBClient {
         status = .connecting
         let c = TCPConnection(host: host, port: port)
         do {
+            note("Opening \(host):\(port)…")
             try await c.open(timeout: 5)
+            note("Connected. Saying hello (CNXN)")
             c.armDeadline(10)
             try await write(c, ADB.CNXN, ADB.version, ADB.maxData, Data("host::\0".utf8))
             var sentSignature = false
@@ -155,6 +187,7 @@ actor ADBClient {
                 if m.command == ADB.CNXN {
                     c.disarm()
                     conn = c
+                    note("TV accepted this iPhone. Ready")
                     status = .connected
                     return
                 }
@@ -162,20 +195,27 @@ actor ADBClient {
                     let key = try ADBKey.shared()
                     if !sentSignature {
                         sentSignature = true
+                        note("TV asked who this is. Signing with Hearth's key")
                         try await write(c, ADB.AUTH, ADB.authSignature, 0, try ADBKey.sign(m.payload, key: key))
                     } else {
                         // TV doesn't know this phone yet: send our public key and wait for the user to tap Allow.
-                        try await write(c, ADB.AUTH, ADB.authPublicKey, 0, try ADBKey.publicKeyBlob(key))
+                        let blob = try ADBKey.publicKeyBlob(key)
+                        note("TV doesn't know this iPhone yet. Sent the key (\(blob.count) bytes). The TV should show “Allow USB debugging?” now")
+                        try await write(c, ADB.AUTH, ADB.authPublicKey, 0, blob)
                         status = .awaitingApproval
-                        c.armDeadline(60)
+                        c.armDeadline(90)
                     }
+                } else {
+                    note("TV sent an unexpected message (\(String(format: "%08X", m.command)))")
                 }
             }
         } catch {
             c.close()
             if case .awaitingApproval = status {
+                note("No answer to the Allow prompt (\(error.shortNetworkDescription))")
                 status = .failed("Not approved on the TV")
             } else {
+                note("Failed: \(Self.describe(error)) (\(error.shortNetworkDescription))")
                 status = .failed(Self.describe(error))
             }
             throw error
@@ -251,6 +291,7 @@ actor ADBClient {
                 switch code {
                 case .ECONNREFUSED: return "ADB debugging is off on the TV"
                 case .ECONNRESET: return "TV closed the connection"
+                case .ECONNABORTED, .ECANCELED: return "Connection dropped (TV asleep, or Hearth was in the background)"
                 case .ETIMEDOUT: return "TV didn't answer (asleep or wrong IP?)"
                 case .EHOSTUNREACH, .EHOSTDOWN: return "Nothing at this IP"
                 case .ENETUNREACH, .ENETDOWN: return "iPhone isn't on Wi-Fi"
@@ -271,9 +312,16 @@ actor FireTVHub {
 
     func client(_ ip: String) -> ADBClient {
         if let c = clients[ip] { return c }
-        let c = ADBClient(host: ip) { status in
+        let c = ADBClient(host: ip, onStatus: { status in
             Task { @MainActor in HomeStore.shared.tvStatus[ip] = status }
-        }
+        }, onLog: { line in
+            let stamp = Date().formatted(date: .omitted, time: .standard)
+            Task { @MainActor in
+                var log = HomeStore.shared.tvLog[ip] ?? []
+                log.append("\(stamp)  \(line)")
+                HomeStore.shared.tvLog[ip] = Array(log.suffix(40))
+            }
+        })
         clients[ip] = c
         return c
     }

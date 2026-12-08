@@ -6,6 +6,7 @@ import Observation
 final class NetworkScanner {
     var found: [Discovered] = []
     var loginNeeded = 0
+    var loginNotes: [String] = []
     var scanning = false
     var progress: Double = 0
     var message: String?
@@ -26,6 +27,7 @@ final class NetworkScanner {
         progress = 0
         found = []
         loginNeeded = 0
+        loginNotes = []
         if await LocalNetworkPermission.request(timeout: 15) == .denied {
             scanning = false
             message = "iOS is blocking Hearth from your Wi-Fi. Open Settings → Hearth and turn on Local Network, then scan again."
@@ -46,6 +48,9 @@ final class NetworkScanner {
                 progress = Double(done) / total
                 let usable = result.filter { $0.source != nil }
                 loginNeeded += result.count - usable.count
+                for item in result where item.source == nil {
+                    if let note = item.note, !loginNotes.contains(note) { loginNotes.append(note) }
+                }
                 if !usable.isEmpty {
                     withAnimation(.snappy) { found.append(contentsOf: usable) }
                 }
@@ -76,14 +81,14 @@ final class NetworkScanner {
                 if let info = try? await TPLinkService.shared.info(host: host, proto: proto) {
                     out += discoveries(info, host: host, proto: proto)
                 }
-            case .needsLogin:
+            case .needsLogin(let why):
                 out.append(Discovered(
                     id: "tp|\(host)|login",
-                    name: "TP-Link device",
+                    name: "Kasa switch",
                     subtitle: host,
-                    kind: .plug,
+                    kind: .wallSwitch,
                     source: nil,
-                    note: "Add your TP-Link (Kasa/Tapo app) login in Settings to use this one."
+                    note: why ?? "Sign in below with your Kasa app email and password to use this one."
                 ))
             case .notKlap:
                 break
@@ -368,6 +373,11 @@ struct AddDevicesSheet: View {
                 Label("\(scanner.loginNeeded) TP-Link \(scanner.loginNeeded == 1 ? "device needs" : "devices need") your login", systemImage: "lock.fill")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.orange)
+                ForEach(scanner.loginNotes, id: \.self) { note in
+                    Text(note)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
             TextField("TP-Link / Kasa email", text: $tpEmail)
                 .textContentType(.username)
@@ -380,6 +390,7 @@ struct AddDevicesSheet: View {
                 store.saveTPLink(email: tpEmail, password: tpPassword)
                 Task {
                     await TPLinkService.shared.setCredentials(store.tpEmail, store.tpPassword)
+                    await TPLinkService.shared.retryLogins()
                     await scanner.scan()
                 }
             } label: {
@@ -524,7 +535,7 @@ private struct ManualAddSheet: View {
                 if kind == .tplink {
                     switch await TPLinkService.shared.probeKlap(host) {
                     case .ok(let p): proto = p
-                    case .needsLogin: throw KlapError.badCredentials
+                    case .needsLogin(let why): throw why.map { NetError.badResponse($0) as Error } ?? KlapError.badCredentials
                     case .notKlap: throw KlapError.notKlap
                     }
                 }

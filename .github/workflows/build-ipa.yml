@@ -25,6 +25,12 @@ jobs:
           sudo xcode-select -s "$XCODE/Contents/Developer"
           xcodebuild -version
 
+      - name: Self-test TPAP crypto (Kasa switch login)
+        continue-on-error: true
+        run: |
+          xcrun --sdk macosx swiftc -O Hearth/Services/TPLink/TPAPCrypto.swift Tests/CryptoSelfTest/main.swift -o "$RUNNER_TEMP/selftest"
+          "$RUNNER_TEMP/selftest"
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
